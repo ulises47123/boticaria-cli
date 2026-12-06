@@ -32,10 +32,15 @@ al_salir() {
 trap al_salir EXIT
 
 cd "$TRABAJO"
-echo "Bajando nano ${VERSION_NANO}..."
-curl -fsSL --retry 2 -o nano.tar.xz "$URL_NANO"
-echo "${SHA256_NANO}  nano.tar.xz" | sha256sum -c --quiet
-tar xf nano.tar.xz
+# El código de nano queda guardado: si hay que reintentar no se vuelve a bajar.
+GUARDADO="${TMPDIR:-$PREFIJO/tmp}/nano-${VERSION_NANO}.tar.xz"
+if ! echo "${SHA256_NANO}  $GUARDADO" | sha256sum -c --quiet >/dev/null 2>&1; then
+  echo "Bajando nano ${VERSION_NANO}..."
+  curl -fsSL --retry 2 -o "$GUARDADO.parcial" "$URL_NANO"
+  echo "${SHA256_NANO}  $GUARDADO.parcial" | sha256sum -c --quiet
+  mv "$GUARDADO.parcial" "$GUARDADO"
+fi
+tar xf "$GUARDADO"
 cd "nano-${VERSION_NANO}"
 
 cp "$AQUI/libintl-es.h" "$AQUI/traduccion.c" "$AQUI/traduccion-tabla.h" .
@@ -44,11 +49,13 @@ mkdir -p incluir && cp libintl-es.h incluir/libintl.h
 clang -O2 -fPIC -c traduccion.c -o traduccion.o >>"$REGISTRO" 2>&1
 
 echo "Preparando la compilación..."
-# Las mismas opciones que usa Termux para su nano, más la traducción.
+# Las mismas opciones que usa Termux para su nano, más la traducción. Sin -include: configure pasa
+# CPPFLAGS por el preprocesador para armar sus avisos y el contenido del encabezado terminaba como
+# opciones de clang. nano ya incluye <libintl.h> (el de incluir/) porque configure lo encuentra.
 ./configure --prefix="$PREFIJO" --disable-nls --enable-utf8 \
   ac_cv_header_glob_h=no ac_cv_header_pwd_h=no gl_cv_func_strcasecmp_works=yes \
   CC=clang CFLAGS="-O2" \
-  CPPFLAGS="-DENABLE_NLS -I$PWD/incluir -include $PWD/libintl-es.h" \
+  CPPFLAGS="-DENABLE_NLS -I$PWD/incluir" \
   LIBS="$PWD/traduccion.o -landroid-support" >>"$REGISTRO" 2>&1
 
 echo "Compilando (un par de minutos)..."
