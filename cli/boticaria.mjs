@@ -46,6 +46,8 @@ Uso:
   boticaria musica <busca>   busca en YouTube y escucha (ytfzf)
   boticaria archivos         explora los archivos (ranger)
   boticaria actualizar       actualiza la boticaria
+  boticaria bateria          que no se apague: batería y segundo plano (solo Termux)
+                             (alias: segundo-plano)
   boticaria desarrollador    menú del modo desarrollador (flujos con nodos)
   boticaria desarrollador on|off|estado|claves|abrir
                              on: lo enciende · off: lo apaga · estado: cómo está
@@ -73,11 +75,6 @@ const COLOR_ESTADO = {
   apagado: (t) => pc.dim(t),
 }
 
-const TEXTO_PROTEGER = [
-  '1. Dejá Termux abierto en segundo plano. No lo cierres desde recientes.',
-  '2. En Ajustes de Android, Batería: poné Termux sin restricciones (sin ahorro de batería).',
-  '3. En la notificación de Termux, tocá «Acquire wakelock».',
-].join('\n')
 
 const CONTENIDO_BOOT = [
   '#!/data/data/com.termux/files/usr/bin/bash',
@@ -196,6 +193,20 @@ function armarBanner(nombre) {
 function asegurarBanner() {
   const nombre = leerNombre()
   if (nombre && !fs.existsSync(ARCHIVO_BANNER)) armarBanner(nombre)
+}
+
+/**
+ * Devuelve la terminal a su estado normal. Si un programa de pantalla completa se cerró mal,
+ * puede dejar el eco apagado (no se ve lo que escribís hasta Enter). Solo aplica a Termux/Linux.
+ */
+function restaurarTerminal() {
+  if (process.platform === 'win32' || !process.stdin.isTTY) return
+  try {
+    process.stdin.setRawMode?.(false)
+  } catch {}
+  try {
+    spawnSync('stty', ['sane'], { stdio: 'inherit' })
+  } catch {}
 }
 
 /** Limpia la pantalla solo si es una terminal de verdad. */
@@ -362,7 +373,7 @@ function opcionesMenu(e) {
     { value: 'panel', label: 'Panel de control (web)', hint: 'para cambiar cosas desde el navegador' },
     { value: 'mica', label: 'Mica (IA)', hint: 'clave de Groq' },
     { value: 'estado', label: 'Estado y registro' },
-    { value: 'proteger', label: 'Que no se apague', hint: 'consejos y arranque automático' },
+    { value: 'bateria', label: 'Que no se apague', hint: 'batería, segundo plano y arranque automático' },
     { value: 'musica', label: 'Música de YouTube', hint: 'buscar y escuchar (ytfzf)' },
     { value: 'archivos', label: 'Archivos', hint: 'explorar el celular (ranger)' },
     { value: 'nombre', label: 'Tu nombre', hint: 'el saludo de Termux' },
@@ -380,11 +391,12 @@ const ACCIONES = {
   panel: () => flujoPanel(),
   mica: () => flujoMica(),
   estado: () => flujoEstado(),
-  proteger: () => flujoProteger(),
+  proteger: () => flujoBateria(),
   musica: () => flujoMusica(),
   archivos: () => abrirPrograma('ranger', []),
   nombre: () => pedirNombre(leerNombre()),
   actualizar: () => flujoActualizar(),
+  bateria: () => flujoBateria(),
   desarrollador: () => flujoDesarrollador(),
 }
 
@@ -405,6 +417,7 @@ async function correrAccion(accion, e) {
 /** Abre un programa de pantalla completa (ranger, ytfzf) y vuelve al menú cuando se cierra. */
 function abrirPrograma(cmd, args) {
   const r = spawnSync(cmd, args, { stdio: 'inherit' })
+  restaurarTerminal()
   if (r.error?.code === 'ENOENT') {
     p.log.warn(`Falta ${cmd}. Escribí  instalar  para ponerlo.`)
     return
@@ -458,6 +471,18 @@ async function encenderBot(e) {
     return
   }
   s.stop(`Bot encendido: ${nombreEstado(estado)}.`)
+  avisarBateria()
+}
+
+/** Una sola vez: al encender el bot en Termux, avisa dónde está «Que no se apague». */
+function avisarBateria() {
+  if (!String(process.env.PREFIX || '').includes('com.termux')) return
+  const marca = path.join(DATOS, 'aviso-bateria')
+  if (fs.existsSync(marca)) return
+  p.note('Para que el bot no se corte con Termux minimizado, entrá una vez a: menú → Que no se apague.', 'Importante')
+  try {
+    fs.writeFileSync(marca, '')
+  } catch {}
 }
 
 function mostrarCodigo(codigo) {
@@ -838,8 +863,8 @@ async function flujoEstado() {
   console.log(pc.dim(registro.length ? registro.join('\n') : '(todavía no hay registro)'))
 }
 
-async function flujoProteger() {
-  p.note(TEXTO_PROTEGER, 'Que no se apague')
+/** Termux:Boot: arranca el bot solo cuando se prende el teléfono. */
+async function crearArranqueAutomatico() {
   const crear = await p.confirm({
     message: '¿Creamos el arranque automático al prender el teléfono? (necesita la app Termux:Boot de F-Droid)',
     initialValue: false,
@@ -850,6 +875,127 @@ async function flujoProteger() {
   fs.writeFileSync(archivo, CONTENIDO_BOOT, { mode: 0o700 })
   fs.chmodSync(archivo, 0o700)
   p.log.success(`Listo: ${archivo}. Abrí Termux:Boot una vez para que quede activo.`)
+}
+
+// ---------- que no se apague: batería y segundo plano (Termux) ----------
+
+/** Lee una propiedad de Android con getprop. Si falla, devuelve ''. */
+function propiedad(prop) {
+  const r = spawnSync('getprop', [prop], { encoding: 'utf8' })
+  return String(r.stdout || '').trim()
+}
+
+const DETALLES_TERMUX = ['start', '-a', 'android.settings.APPLICATION_DETAILS_SETTINGS', '-d', 'package:com.termux']
+
+/** Abre un ajuste de Android con am, probando cada intento en orden. Devuelve true si alguno anduvo. */
+function abrirAjuste(...intentos) {
+  for (const args of intentos) {
+    const r = spawnSync('am', args, { encoding: 'utf8', timeout: 15000 })
+    const salida = `${r.stdout || ''}${r.stderr || ''}`
+    if (r.status === 0 && !/Error|Exception|unable/i.test(salida)) {
+      p.log.info('Cuando termines, volvé a Termux.')
+      return true
+    }
+  }
+  p.log.warn('No pude abrir ese ajuste: buscalo a mano en Ajustes → Apps → Termux.')
+  return false
+}
+
+async function flujoBateria() {
+  if (!String(process.env.PREFIX || '').includes('com.termux')) {
+    p.note('Esto es para el celular (Termux).')
+    return
+  }
+  const marca = propiedad('ro.product.manufacturer').toLowerCase()
+  const esXiaomi =
+    /xiaomi|redmi|poco/.test(marca) || Boolean(propiedad('ro.mi.os.version.name') || propiedad('ro.miui.ui.version.name'))
+  const versionAndroid = propiedad('ro.build.version.release')
+  const android = versionAndroid ? Number(versionAndroid) : NaN
+
+  p.note(
+    'Android cierra las apps que no estás mirando para ahorrar batería: si Termux queda minimizado, el bot se corta. Hacé estos pasos una sola vez.' +
+      (esXiaomi ? ' Tu celular es Xiaomi: tiene pasos extra.' : ''),
+    'Que no se apague'
+  )
+
+  const opciones = [
+    { value: 'wakelock', label: '1. Mantener despierto (wake lock)', hint: 'Termux no se duerme' },
+    { value: 'optimizacion', label: '2. Sin optimización de batería', hint: 'Android no la frena sola' },
+  ]
+  if (esXiaomi) {
+    opciones.push({ value: 'autoarranque', label: '3. Inicio automático (Xiaomi)', hint: 'que Termux pueda arrancar solo' })
+    opciones.push({ value: 'ahorro', label: '4. Ahorro de batería: Sin restricciones (Xiaomi)', hint: 'ajuste de HyperOS / MIUI' })
+  } else {
+    opciones.push({ value: 'app', label: '3. Batería de la app: Sin restricciones', hint: 'ajustes de Termux' })
+  }
+  opciones.push({ value: 'recientes', label: 'Fijar Termux en recientes', hint: 'el limpiador no la cierra' })
+  if (Number.isNaN(android) || android >= 12) {
+    opciones.push({ value: 'procesos', label: 'Procesos en segundo plano (Android 12+)', hint: 'opción de desarrollador' })
+  }
+  opciones.push({ value: 'boot', label: 'Arrancar solo al prender el celular', hint: 'necesita Termux:Boot (F-Droid)' })
+  opciones.push({ value: 'listo', label: 'Listo' })
+
+  for (;;) {
+    const eleccion = await p.select({ message: '¿Qué paso hacemos?', options: opciones })
+    if (p.isCancel(eleccion) || eleccion === 'listo') return
+
+    if (eleccion === 'wakelock') {
+      const r = spawnSync('termux-wake-lock', [], { stdio: 'ignore', timeout: 15000 })
+      if (r.error?.code === 'ENOENT') p.log.warn('Falta termux-tools: pkg install termux-tools')
+      else if (r.status === 0)
+        p.log.success('Listo. Si Android pregunta si Termux puede funcionar en segundo plano, tocá «Permitir».')
+      else p.log.warn('No pude activar el wake lock. Probá de nuevo.')
+    } else if (eleccion === 'optimizacion') {
+      p.log.message('Tocá «Permitir» (o buscá Termux y elegí «No optimizar»).')
+      abrirAjuste(
+        ['start', '-a', 'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', '-d', 'package:com.termux'],
+        ['start', '-a', 'android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS']
+      )
+    } else if (eleccion === 'autoarranque') {
+      p.log.message('Buscá Termux y activalo.')
+      abrirAjuste(
+        ['start', '-n', 'com.miui.securitycenter/com.miui.permcenter.autostart.AutoStartManagementActivity'],
+        DETALLES_TERMUX
+      )
+    } else if (eleccion === 'ahorro') {
+      p.log.message('Elegí «Sin restricciones».')
+      abrirAjuste(
+        [
+          'start',
+          '-n',
+          'com.miui.powerkeeper/.ui.HiddenAppsConfigActivity',
+          '--es',
+          'package_name',
+          'com.termux',
+          '--es',
+          'package_label',
+          'Termux',
+        ],
+        DETALLES_TERMUX
+      )
+    } else if (eleccion === 'app') {
+      p.log.message(
+        'Entrá a Batería y elegí «Sin restricciones». En Samsung además: Ajustes → Batería → Límites de uso en segundo plano → sacá Termux de «Apps en suspensión».'
+      )
+      abrirAjuste(DETALLES_TERMUX)
+    } else if (eleccion === 'recientes') {
+      p.note(
+        esXiaomi
+          ? 'Abrí las apps recientes, deslizá la tarjeta de Termux hacia abajo o mantenela apretada y tocá el candado. Así el limpiador no la cierra.'
+          : 'Abrí las apps recientes, mantené apretada la tarjeta de Termux y tocá el candado. Así el limpiador no la cierra.'
+      )
+    } else if (eleccion === 'boot') {
+      await crearArranqueAutomatico()
+    } else if (eleccion === 'procesos') {
+      p.note(
+        'Android 12 o más nuevo corta los procesos que arranca Termux (el bot). En Opciones de desarrollador activá «Desactivar restricciones de procesos secundarios» (en inglés «Disable child process restrictions»). Para ver las Opciones de desarrollador: Ajustes → Acerca del teléfono → tocá 7 veces «Número de compilación» (en Xiaomi: «Versión de HyperOS/MIUI»). Desde una PC con adb también sirve: adb shell settings put global settings_enable_monitor_phantom_procs false'
+      )
+      const abrir = await p.confirm({ message: '¿Abro las Opciones de desarrollador?', initialValue: true })
+      if (!p.isCancel(abrir) && abrir) {
+        abrirAjuste(['start', '-a', 'android.settings.APPLICATION_DEVELOPMENT_SETTINGS'])
+      }
+    }
+  }
 }
 
 async function flujoActualizar() {
@@ -869,7 +1015,10 @@ function correr(cmd, args) {
       console.error(err.code === 'ENOENT' ? `No encontré "${cmd}" en este sistema.` : err.message)
       resolver(1)
     })
-    hijo.on('exit', (codigo) => resolver(codigo ?? 1))
+    hijo.on('exit', (codigo) => {
+      restaurarTerminal()
+      resolver(codigo ?? 1)
+    })
   })
 }
 
@@ -1042,6 +1191,9 @@ async function principal() {
     case 'desarrollador':
     case 'dev':
       return subDesarrollador(resto[0])
+    case 'bateria':
+    case 'segundo-plano':
+      return flujoBateria()
     case 'ayuda':
     case '--help':
     case '-h':
@@ -1052,6 +1204,17 @@ async function principal() {
       console.log(AYUDA)
       return 1
   }
+}
+
+// Si el proceso corta (Ctrl+C, señal del sistema), la terminal vuelve a la normalidad antes de salir.
+process.on('exit', restaurarTerminal)
+for (const senal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.on(senal, () => {
+    // si otro flujo escucha Ctrl+C (la vinculación lo usa para cancelar), le dejamos el control
+    if (senal === 'SIGINT' && process.listenerCount('SIGINT') > 1) return
+    restaurarTerminal()
+    process.exit(130)
+  })
 }
 
 principal()

@@ -168,6 +168,10 @@ case $- in *i*)
   command -v ytfzf >/dev/null 2>&1 && alias yt='ytfzf'
   command -v nano >/dev/null 2>&1 && alias nota='nano'
   command -v ranger >/dev/null 2>&1 && alias explore='ranger'
+  # Si un programa se cerró mal y dejó la terminal sin eco (escribís y no se ve), se arregla sola en cada prompt
+  __boticaria_tty() { [ -t 0 ] && stty sane 2>/dev/null; }
+  case ";${PROMPT_COMMAND:-};" in *";__boticaria_tty;"*) ;; *) PROMPT_COMMAND="__boticaria_tty${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
+  alias arreglar='stty sane; printf "\033[0m"; clear'
   ;;
 esac
 unset __boticaria_datos

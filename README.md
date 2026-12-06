@@ -75,6 +75,7 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | `boticaria panel --red` | Abre el panel web y lo deja accesible desde la PC, en la misma Wi-Fi |
 | `boticaria registro` | Muestra el registro del bot |
 | `boticaria actualizar` | Actualiza el bot |
+| `boticaria bateria` | Muestra los pasos para que Android no corte Termux (alias: `segundo-plano`). Solo en el celular |
 | `boticaria desarrollador on \| off \| estado \| claves \| abrir` | Enciende o apaga el modo desarrollador, dice cómo está, carga las claves de las IAs o abre el editor de flujos |
 | `boticaria ayuda` | Muestra la ayuda de todos los comandos |
 
@@ -161,6 +162,27 @@ Android suele cortar las apps que no se usan, y eso apaga el bot. Para que siga 
 
 ---
 
+## Que no se apague (Termux minimizado)
+
+### Por qué pasa
+
+Android (y más todavía Xiaomi/HyperOS, Samsung y otros) cierra o congela las apps que no están en pantalla para ahorrar batería. Si Termux queda minimizado, el bot se corta con él.
+
+### Cómo hacerlo
+
+Entrá una vez a **menú → Que no se apague**, o escribí `boticaria bateria` (también sirve `boticaria segundo-plano`). La boticaria te va guiando paso a paso:
+
+1. **Mantener despierto (wake lock):** corre `termux-wake-lock`. Si Android pregunta si Termux puede funcionar en segundo plano, tocá «Permitir». (Si falta, instalá `termux-tools` con `pkg install termux-tools`.)
+2. **Sin optimización de batería:** tocá «Permitir» (o buscá Termux y elegí «No optimizar»).
+3. **Solo Xiaomi:** en **Inicio automático** activá Termux, y en **Ahorro de batería** elegí «Sin restricciones».
+4. **En otros celulares:** en **Batería** de Termux elegí «Sin restricciones». En Samsung además: Ajustes → Batería → Límites de uso en segundo plano → sacá Termux de «Apps en suspensión».
+5. **Fijar Termux en recientes:** abrí las apps recientes, mantené apretada la tarjeta de Termux y tocá el candado. Así el limpiador no la cierra. (En Xiaomi: deslizá la tarjeta hacia abajo o mantenela apretada y tocá el candado.)
+6. **Android 12 o más nuevo:** Android corta los procesos que arranca Termux (el bot). En **Opciones de desarrollador** activá «Desactivar restricciones de procesos secundarios» (en inglés «Disable child process restrictions»). Para ver las Opciones de desarrollador: Ajustes → Acerca del teléfono → tocá 7 veces «Número de compilación» (en Xiaomi: «Versión de HyperOS/MIUI»). Opcional, desde una PC con adb: `adb shell settings put global settings_enable_monitor_phantom_procs false`.
+
+La primera vez que se enciende el bot en Termux, la boticaria también avisa de esto una sola vez.
+
+---
+
 ## Qué hace el bot
 
 - **Stickers:** `/s` con fotos, videos y textos, y `/sa` con sonido. Si el video tiene barras negras, las recorta solo.
@@ -180,6 +202,8 @@ Android suele cortar las apps que no se usan, y eso apaga el bot. Para que siga 
 |---|---|
 | Aparece `CANNOT LINK EXECUTABLE` | Escribí `pkg upgrade -y` y después `instalar` |
 | La instalación dice que no hay internet | Revisá la conexión y volvé a escribir `instalar` |
+| ¿Escribís y no se ve? | Escribí `arreglar` (o `stty sane`) y Enter. La boticaria lo arregla sola en cada prompt |
+| El bot se corta con Termux minimizado | Entrá a menú → Que no se apague (o `boticaria bateria`) y hacé los pasos |
 | El código de vinculación venció | Pedí uno nuevo con `boticaria` → «Vincular WhatsApp» |
 | Se instaló Termux desde Play Store | Esa versión es muy vieja: desinstalala e instalá Termux desde F-Droid o GitHub |
 
