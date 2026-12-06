@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# la boticaria CLI: instala, actualiza o desinstala el bot de WhatsApp en Termux.
+#
+#   Primera vez (pegar en Termux): curl -fsSL https://raw.githubusercontent.com/ulises47123/boticaria-cli/main/instalar | bash
+#   Después, para actualizar:      instalar
+#   Desde una copia del repo:      bash ~/boticaria-cli/instalar
+#   Opciones: --actualizar | --desinstalar [--borrar-datos] | --ayuda
+#
+# Este script nunca lee de la entrada estándar: con "curl | bash" el propio script viene por ahí.
+# Por eso cada comando que podría leer tiene </dev/null, y no hay ninguna pregunta.
+
+set -u
+
+DESTINO="${BOTICARIA_RAIZ:-$HOME/boticaria-cli}"
+REPO="${BOTICARIA_REPO:-https://github.com/ulises47123/boticaria-cli.git}"
+DATOS="${BOTICARIA_DATOS:-$HOME/.laboticaria}"
+OPCIONES="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+export DEBIAN_FRONTEND=noninteractive
+export GIT_TERMINAL_PROMPT=0
+
+MODO="instalar"
+BORRAR=0
+VERSION=""
+
+# Colores: solo si la salida es una terminal
+if [ -t 1 ]; then
+  VERDE=$'\033[32m'; ROJO=$'\033[31m'; AMARILLO=$'\033[33m'; CIAN=$'\033[36m'
+  NEGRITA=$'\033[1m'; RESET=$'\033[0m'
+else
+  VERDE=""; ROJO=""; AMARILLO=""; CIAN=""; NEGRITA=""; RESET=""
+fi
+
+# Termux o no. Termux se reconoce por $PREFIX (.../com.termux/files/usr)
+TERMUX=0
+case "${PREFIX:-}" in *com.termux*) TERMUX=1 ;; esac
+if [ "$TERMUX" = 1 ]; then
+  BIN="$PREFIX/bin"
+  SHEBANG="$PREFIX/bin/bash"
+else
+  BIN="$HOME/.local/bin"
+  SHEBANG="/usr/bin/env bash"
+fi
+
+# Si el script corre desde una copia del repo (su carpeta tiene capa/guardian.mjs), se usa esa copia
+ARCHIVO_PROPIO=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  ARCHIVO_PROPIO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+  if [ -f "$(dirname "$ARCHIVO_PROPIO")/capa/guardian.mjs" ]; then
+    DESTINO="$(dirname "$ARCHIVO_PROPIO")"
+  fi
+fi
+
+titulo() { echo; echo "${NEGRITA}${CIAN}== $1 ==${RESET}"; }
+aviso() { echo "${AMARILLO}AVISO: $*${RESET}"; }
+fallo() { echo "${ROJO}ERROR: $*${RESET}" >&2; }
+
+caja() {
+  local linea
+  echo "${CIAN}╭──────────────────────────────────────────────────${RESET}"
+  for linea in "$@"; do echo "${CIAN}│${RESET} $linea"; done
+  echo "${CIAN}╰──────────────────────────────────────────────────${RESET}"
+}
+
+ayuda() {
+  cat <<'AYUDA'
+la boticaria CLI: instalador
+
+Uso:
+  instalar                          instala o reinstala todo (la primera vez se pega el comando del README)
+  instalar --actualizar             baja la última versión y la vuelve a instalar
+  instalar --desinstalar            borra el código, los comandos y el bloque del .bashrc.
+                                    Tus datos en ~/.laboticaria NO se tocan.
+  instalar --desinstalar --borrar-datos
+                                    lo mismo, y además borra ~/.laboticaria (sesión de WhatsApp,
+                                    configuración y registros). No se puede deshacer.
+  instalar --ayuda                  muestra esta ayuda
+AYUDA
+}
+
+# Chequeos de programas (no hacen nada si el programa no está)
+node_ok() { node -e 'process.exit(+process.versions.node.split(".")[0] >= 20 ? 0 : 1)' </dev/null >/dev/null 2>&1; }
+ffmpeg_ok() { ffmpeg -version </dev/null >/dev/null 2>&1; }
+git_ok() { git --version </dev/null >/dev/null 2>&1; }
+ytdlp_ok() { command -v yt-dlp >/dev/null 2>&1; }
+
+# Solo cuentan los guardianes que corren desde esta carpeta (no los de otra copia o de la app).
+pids_guardian() {
+  command -v pgrep >/dev/null 2>&1 || return 0
+  local pid destino_real
+  destino_real="$(cd "$DESTINO" 2>/dev/null && pwd -P)"
+  for pid in $(pgrep -f "capa/guardian.mjs" 2>/dev/null); do
+    [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$destino_real" ] && echo "$pid"
+  done
+}
+
+guardian_corriendo() {
+  [ -n "$(pids_guardian)" ]
+}
+
+# Si estaba en modo solo panel (bot apagado), se reinicia igual.
+guardian_solo_panel() {
+  local pid
+  for pid in $(pids_guardian); do
+    tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q -- "--solo-panel" && return 0
+  done
+  return 1
+}
+
+apagar_guardian() {
+  local pids
+  pids="$(pids_guardian)"
+  [ -n "$pids" ] && kill $pids 2>/dev/null
+  return 0
+}
+
+# El bloque del .bashrc va entre marcadores: se quita (si está) antes de escribirlo de nuevo
+quitar_bloque_bashrc() {
+  [ -f "$HOME/.bashrc" ] || return 0
+  sed -i '/^# >>> la boticaria >>>$/,/^# <<< la boticaria <<<$/d' "$HOME/.bashrc"
+}
+
+agregar_bloque_bashrc() {
+  local bashrc="$HOME/.bashrc"
+  touch "$bashrc"
+  quitar_bloque_bashrc
+  if [ -s "$bashrc" ] && [ -n "$(tail -c1 "$bashrc")" ]; then echo >> "$bashrc"; fi
+  cat >> "$bashrc" <<'BLOQUE'
+# >>> la boticaria >>>
+case $- in *i*)
+  if command -v boticaria >/dev/null 2>&1; then
+    printf '\033[1;36mla boticaria\033[0m · escribí  \033[1mboticaria\033[0m  para abrir el menú\n'
+  fi ;;
+esac
+# <<< la boticaria <<<
+BLOQUE
+}
+
+instalar_programas_termux() {
+  echo "Actualizando los paquetes (la primera vez puede tardar varios minutos)..."
+  # Primero se actualizan los paquetes: si no, los programas nuevos quedan con bibliotecas viejas
+  # ("CANNOT LINK EXECUTABLE ffmpeg"). Y se termina lo que haya quedado a medias de un intento anterior.
+  yes | dpkg --configure -a >/dev/null 2>&1 || true
+  apt-get $OPCIONES -f install -y </dev/null >/dev/null 2>&1 || true
+  pkg upgrade -y $OPCIONES </dev/null || true
+  # procps trae pkill (para apagar la versión anterior); coreutils, tar y curl por si faltan
+  pkg install -y $OPCIONES git coreutils tar curl procps nodejs-lts ffmpeg termux-tools </dev/null || true
+  # yt-dlp no es obligatorio: si el paquete falla se prueba con pip
+  if ! ytdlp_ok; then
+    pkg install -y $OPCIONES python-yt-dlp </dev/null || true
+  fi
+  if ! ytdlp_ok && command -v pip >/dev/null 2>&1; then
+    pip install -U yt-dlp </dev/null || true
+  fi
+}
+
+paso_programas() {
+  titulo "1 de 4: programas"
+  if [ "$TERMUX" = 1 ]; then
+    if ! node_ok || ! ffmpeg_ok || ! git_ok || ! ytdlp_ok; then
+      instalar_programas_termux
+    else
+      echo "Ya están Node, ffmpeg, git y yt-dlp."
+    fi
+  else
+    echo "Esto no es Termux. La boticaria está hecha para Termux (Android), pero puede andar en"
+    echo "Debian o Ubuntu si tenés Node 20 o más nuevo, ffmpeg, git y yt-dlp."
+    echo "Este script no instala nada con pkg fuera de Termux: lo que falte instalalo con tu gestor de paquetes."
+  fi
+
+  local faltan=""
+  node_ok || faltan="$faltan Node 20 o más nuevo;"
+  ffmpeg_ok || faltan="$faltan ffmpeg;"
+  git_ok || faltan="$faltan git;"
+  if [ -n "$faltan" ]; then
+    if [ "$TERMUX" = 1 ]; then
+      fallo "no arrancan:$faltan"
+      echo "Revisá que haya internet y volvé a escribir: instalar" >&2
+      echo "(Si sigue igual, escribí  pkg upgrade -y  y probá de nuevo.)" >&2
+    else
+      fallo "faltan:$faltan"
+    fi
+    exit 1
+  fi
+  ytdlp_ok || aviso "no se pudo instalar yt-dlp. Los comandos de YouTube y de videos no van a andar."
+}
+
+paso_codigo() {
+  titulo "2 de 4: código del bot"
+  if [ -d "$DESTINO/.git" ]; then
+    echo "Buscando la última versión en $DESTINO..."
+    if ! git -C "$DESTINO" pull --ff-only </dev/null; then
+      aviso "no pude actualizar el código (¿hay cambios locales en $DESTINO?). Sigo con la versión que hay."
+    fi
+  elif [ -f "$DESTINO/capa/guardian.mjs" ]; then
+    echo "Uso la copia que ya está en $DESTINO (no es un clon de git, no se actualiza)."
+  elif [ -e "$DESTINO" ] && [ -n "$(ls -A "$DESTINO" 2>/dev/null)" ]; then
+    fallo "$DESTINO ya existe y no es la boticaria. Movela o borrala y volvé a escribir: instalar"
+    exit 1
+  else
+    echo "Bajando el código desde $REPO..."
+    if ! git clone --depth 1 "$REPO" "$DESTINO" </dev/null; then
+      fallo "no pude bajar el código. Revisá que haya internet y volvé a escribir: instalar"
+      exit 1
+    fi
+  fi
+
+  if [ ! -f "$DESTINO/capa/guardian.mjs" ]; then
+    fallo "en $DESTINO falta capa/guardian.mjs. Revisá el repositorio: $REPO"
+    exit 1
+  fi
+
+  local commit
+  commit="$(git -C "$DESTINO" rev-parse --short HEAD 2>/dev/null </dev/null || echo local)"
+  VERSION="cli-$commit-$(date +%Y%m%d)"
+  echo "$VERSION" > "$DESTINO/VERSION"
+  echo "Código listo: $VERSION"
+}
+
+paso_librerias() {
+  titulo "3 de 4: librerías del bot (necesita internet)"
+  cd "$DESTINO" || { fallo "no puedo entrar a $DESTINO"; exit 1; }
+  # --cpu=wasm32: la versión de "sharp" que anda en el teléfono
+  # --legacy-peer-deps: no intenta instalar extras que acá no hacen falta
+  if ! npm install --cpu=wasm32 --omit=dev --legacy-peer-deps --no-audit --no-fund </dev/null; then
+    fallo "no pude instalar las librerías. Revisá que haya internet y volvé a escribir: instalar"
+    exit 1
+  fi
+}
+
+paso_prueba_y_comandos() {
+  titulo "4 de 4: prueba y comandos"
+
+  # Datos privados: la carpeta y la clave del panel (la clave nunca se muestra)
+  mkdir -p "$DATOS"
+  chmod 700 "$DATOS"
+  if [ ! -s "$DATOS/clave" ]; then
+    ( umask 077; od -An -tx1 -N24 /dev/urandom | tr -d ' \n' > "$DATOS/clave" )
+    chmod 600 "$DATOS/clave"
+    echo "Creé la clave del panel en $DATOS/clave (no se muestra; no la compartas)."
+  fi
+
+  # Prueba del bot: carga todo sin conectarse a WhatsApp
+  echo "Probando el bot (sin conectarse a WhatsApp)..."
+  local salida_prueba
+  if ! salida_prueba="$(cd "$DESTINO" && node capa/guardian.mjs --probar </dev/null 2>&1)"; then
+    echo "$salida_prueba" | tail -n 15 >&2
+    fallo "la prueba del bot falló. Lo de arriba son las últimas líneas. Escribí: instalar"
+    exit 1
+  fi
+  chmod +x "$DESTINO/iniciar.sh" 2>/dev/null || true
+
+  # Comandos: boticaria (menú) e instalar (este mismo script)
+  mkdir -p "$BIN"
+  printf '#!%s\nexec node "%s" "$@"\n' "$SHEBANG" "$DESTINO/cli/boticaria.mjs" > "$BIN/boticaria"
+  chmod 755 "$BIN/boticaria"
+
+  local origen_instalar="$DESTINO/instalar"
+  if [ ! -f "$origen_instalar" ] && [ -n "$ARCHIVO_PROPIO" ]; then
+    origen_instalar="$ARCHIVO_PROPIO"
+  fi
+  if [ -f "$origen_instalar" ]; then
+    cp "$origen_instalar" "$BIN/instalar.nuevo" && mv -f "$BIN/instalar.nuevo" "$BIN/instalar"
+    chmod 755 "$BIN/instalar"
+  fi
+  echo "Comandos listos en $BIN: boticaria, instalar"
+  if [ "$TERMUX" != 1 ]; then
+    case ":$PATH:" in
+      *":$BIN:"*) ;;
+      *) aviso "$BIN no está en el PATH. Agregá esta línea a ~/.bashrc:  export PATH=\"$BIN:\$PATH\"" ;;
+    esac
+  fi
+
+  # Mensaje de bienvenida al abrir Termux
+  agregar_bloque_bashrc
+
+  # Si el bot ya estaba encendido, se lo reinicia para que use el código nuevo
+  if guardian_corriendo; then
+    echo "El bot estaba encendido: lo reinicio con la versión nueva..."
+    local modo_panel=""
+    guardian_solo_panel && modo_panel="--solo-panel"
+    apagar_guardian
+    sleep 1
+    nohup bash "$DESTINO/iniciar.sh" $modo_panel >> "$DATOS/salida.log" 2>&1 </dev/null &
+    echo "Bot reiniciado. El registro está en $DATOS/salida.log"
+  fi
+}
+
+resumen() {
+  local accion="instalada"
+  [ "$MODO" = "actualizar" ] && accion="actualizada"
+  echo
+  echo "${VERDE}${NEGRITA}Listo: la boticaria quedó ${accion}.${RESET}"
+  caja \
+    "Versión: $VERSION" \
+    "Código: $DESTINO" \
+    "Datos privados: $DATOS" \
+    "" \
+    "Siguiente paso: escribí  ${NEGRITA}boticaria${RESET}  y elegí «Vincular WhatsApp»."
+  echo
+  echo "Para actualizar después: escribí  instalar"
+}
+
+# Al terminar una instalación se abre el menú solo, como cualquier app de terminal. Con «curl | bash»
+# la entrada es el script, así que el menú lee del teclado por /dev/tty. No se abre al actualizar
+# (lo hace el mismo menú) ni si no hay una terminal de verdad.
+abrir_menu() {
+  [ "$MODO" = "instalar" ] || return 0
+  [ -z "${BOTICARIA_SIN_MENU:-}" ] || return 0
+  [ -t 1 ] && [ -r /dev/tty ] && [ -x "$BIN/boticaria" ] || return 0
+  echo "Abriendo el menú..."
+  sleep 2
+  exec "$BIN/boticaria" </dev/tty
+}
+
+desinstalar() {
+  titulo "Desinstalando la boticaria"
+  if guardian_corriendo; then
+    echo "Apagando el bot..."
+    apagar_guardian
+    sleep 1
+  fi
+  case "$DESTINO" in
+    ""|"/"|"$HOME")
+      fallo "la carpeta del código ($DESTINO) no parece la de la boticaria. No la borro."
+      exit 1 ;;
+  esac
+  if [ -d "$DESTINO" ]; then
+    rm -rf "$DESTINO" && echo "Borré el código: $DESTINO"
+  fi
+  rm -f "$BIN/boticaria" "$BIN/instalar"
+  quitar_bloque_bashrc
+  echo "Quité los comandos  boticaria  e  instalar  y el mensaje de bienvenida del .bashrc."
+
+  if [ "$BORRAR" = 1 ]; then
+    case "$DATOS" in
+      ""|"/"|"$HOME")
+        fallo "la carpeta de datos ($DATOS) no es la esperada. No la borro."
+        exit 1 ;;
+    esac
+    rm -rf "$DATOS" && echo "Borré tus datos: $DATOS (sesión de WhatsApp, configuración y registros)."
+  else
+    echo "Tus datos siguen en $DATOS (sesión de WhatsApp, configuración y registros)."
+    echo "Si también querés borrarlos: instalar --desinstalar --borrar-datos"
+  fi
+  echo
+  echo "${VERDE}${NEGRITA}La boticaria quedó desinstalada.${RESET}"
+  exit 0
+}
+
+main() {
+  for arg in "$@"; do
+    case "$arg" in
+      --actualizar) MODO="actualizar" ;;
+      --desinstalar) MODO="desinstalar" ;;
+      --borrar-datos) BORRAR=1 ;;
+      --ayuda|-h) ayuda; exit 0 ;;
+      *) fallo "opción desconocida: $arg"; ayuda; exit 1 ;;
+    esac
+  done
+  if [ "$BORRAR" = 1 ] && [ "$MODO" != "desinstalar" ]; then
+    fallo "--borrar-datos solo sirve junto con --desinstalar"
+    exit 1
+  fi
+
+  if [ "$MODO" = "desinstalar" ]; then
+    desinstalar
+  fi
+
+  echo
+  if [ "$MODO" = "actualizar" ]; then
+    echo "${NEGRITA}Actualizando la boticaria...${RESET}"
+  else
+    echo "${NEGRITA}Instalando la boticaria...${RESET}"
+  fi
+  echo "Carpeta del código: $DESTINO"
+
+  paso_programas
+  set -e
+  paso_codigo
+  paso_librerias
+  paso_prueba_y_comandos
+  resumen
+  abrir_menu
+}
+
+# main y exit en el mismo renglón: si «git pull» cambia este archivo mientras corre, bash no sigue leyendo
+main "$@"; exit $?

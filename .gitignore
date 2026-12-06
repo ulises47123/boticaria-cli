@@ -1,0 +1,4 @@
+node_modules/
+VERSION
+*.log
+.laboticaria/

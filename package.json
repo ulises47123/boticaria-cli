@@ -1,0 +1,26 @@
+{
+  "name": "boticaria-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "la boticaria por línea de comando: el bot de WhatsApp en Termux, con menú en la terminal y panel web.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@clack/prompts": "1.9.0",
+    "ffmpeg-static": "file:./capa/ffmpeg-static",
+    "node-webpmux": "3.2.1",
+    "opentype.js": "1.3.4",
+    "picocolors": "1.1.1",
+    "pino": "10.4.0",
+    "plogme": "file:./capa/plogme",
+    "plogme-real": "npm:plogme@2.2.11",
+    "qrcode-terminal": "file:./capa/qrcode-terminal",
+    "sharp": "file:./capa/sharp",
+    "sharp-real": "npm:sharp@0.35.5"
+  },
+  "bin": {
+    "boticaria": "cli/boticaria.mjs"
+  }
+}

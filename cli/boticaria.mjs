@@ -1,0 +1,713 @@
+#!/usr/bin/env node
+// boticaria: menú de la terminal para el bot de WhatsApp (Termux) y subcomandos para scripts.
+// Sin argumentos abre el menú. Con un subcomando imprime texto plano y sale con código 0 o 1.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import readline from 'node:readline'
+import { spawn } from 'node:child_process'
+import pc from 'picocolors'
+import * as p from '@clack/prompts'
+import {
+  RAIZ,
+  DATOS,
+  ARCHIVO_WEB_LOG,
+  ErrorCliente,
+  leerClave,
+  pedir,
+  estadoGuardian,
+  numeroVinculado,
+  asegurarGuardian,
+  leerWeb,
+  webActivo,
+  encenderWeb,
+  apagarWeb,
+  enmascarar,
+  ultimasLineas,
+  dormir,
+} from './cliente.mjs'
+
+
+// ---------- textos y estado ----------
+
+const AYUDA = `la boticaria: el bot de WhatsApp desde Termux.
+
+Uso:
+  boticaria                  abre el menú
+  boticaria estado           muestra si el bot está encendido y vinculado
+  boticaria encender         enciende el bot
+  boticaria apagar           apaga el bot
+  boticaria vincular <num>   vincula WhatsApp (número con código de país, sin +)
+  boticaria panel [--red]    arranca el panel web y muestra el link
+                             (--red: también se puede abrir desde la PC, misma Wi-Fi)
+  boticaria registro         muestra las últimas líneas del registro
+  boticaria actualizar       actualiza la boticaria
+  boticaria ayuda            muestra esta ayuda`
+
+const NOMBRE_ESTADO = {
+  apagado: 'apagado',
+  sin_vincular: 'sin vincular',
+  pidiendo_codigo: 'pidiendo código',
+  esperando_codigo: 'esperando el código',
+  conectando: 'conectando',
+  conectado: 'conectado',
+  reconectando: 'reconectando',
+}
+
+const COLOR_ESTADO = {
+  conectado: (t) => pc.green(t),
+  conectando: (t) => pc.cyan(t),
+  pidiendo_codigo: (t) => pc.cyan(t),
+  esperando_codigo: (t) => pc.yellow(t),
+  reconectando: (t) => pc.yellow(t),
+  sin_vincular: (t) => pc.red(t),
+  apagado: (t) => pc.dim(t),
+}
+
+const TEXTO_PROTEGER = [
+  '1. Dejá Termux abierto en segundo plano. No lo cierres desde recientes.',
+  '2. En Ajustes de Android, Batería: poné Termux sin restricciones (sin ahorro de batería).',
+  '3. En la notificación de Termux, tocá «Acquire wakelock».',
+].join('\n')
+
+const CONTENIDO_BOOT = [
+  '#!/data/data/com.termux/files/usr/bin/bash',
+  'termux-wake-lock',
+  `bash '${path.join(RAIZ, 'iniciar.sh')}' >> '${path.join(DATOS, 'salida.log')}' 2>&1`,
+  '',
+].join('\n')
+
+const mensajeDe = (err) => (err instanceof ErrorCliente ? err.message : 'Pasó algo raro. Mirá "Estado y registro".')
+
+const nombreEstado = (e) => (COLOR_ESTADO[e.estado] || ((t) => t))(NOMBRE_ESTADO[e.estado] || e.estado || 'apagado')
+
+/** Estado para mostrar: mira el guardián y, si no anda, el número guardado en disco. */
+async function estadoActual() {
+  if (!leerClave()) return { falta: true, activo: false, estado: 'apagado', numero: null }
+  try {
+    const e = await estadoGuardian()
+    if (e) return { ...e, activo: true, numero: e.numero || numeroVinculado() }
+    return { activo: false, estado: 'apagado', numero: numeroVinculado() }
+  } catch (err) {
+    return { activo: false, estado: 'apagado', numero: numeroVinculado(), aviso: mensajeDe(err) }
+  }
+}
+
+/** Una línea de estado corta (cabe en un celular). */
+function lineaEstado(e) {
+  if (e.falta) return pc.red('Falta instalar. Corré instalar primero.')
+  if (e.aviso) return pc.red(e.aviso.slice(0, 40))
+  const extra = e.soloPanel ? pc.dim(' (solo panel)') : ''
+  return `Estado: ${nombreEstado(e)}${extra}`
+}
+
+const leerVersion = () => {
+  try {
+    return fs.readFileSync(path.join(RAIZ, 'VERSION'), 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** Limpia la pantalla solo si es una terminal de verdad. */
+function limpiarPantalla() {
+  if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[H')
+}
+
+/** Encabezado compacto de 6 líneas, de no más de 46 columnas. */
+function dibujarEncabezado(e) {
+  const version = leerVersion()
+  const ancho = 30
+  const titulo = ` la boticaria${version ? ` ${version}` : ''}`.slice(0, ancho)
+  console.log(pc.green(`╭${'─'.repeat(ancho)}╮`))
+  console.log(pc.green('│') + pc.bold(pc.green(titulo.padEnd(ancho))) + pc.green('│'))
+  console.log(pc.green(`╰${'─'.repeat(ancho)}╯`))
+  console.log(`  ${lineaEstado(e)}`)
+  console.log(e.numero ? `  Número: ${pc.dim(enmascarar(e.numero))}` : '')
+  console.log('')
+}
+
+/** Espera Enter (o Ctrl+C) para que el resultado de una acción no se borre de inmediato. */
+function pausa() {
+  if (!process.stdout.isTTY) return Promise.resolve()
+  return new Promise((resolver) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+    rl.on('SIGINT', () => {
+      rl.close()
+      resolver()
+    })
+    rl.question(pc.dim('\nEnter para volver al menú...'), () => {
+      rl.close()
+      resolver()
+    })
+  })
+}
+
+const falta = () => {
+  console.log('Falta instalar la boticaria. Corré instalar primero.')
+  return 1
+}
+
+// ---------- vinculación (compartida por el menú y el subcomando) ----------
+
+const normalizarNumero = (v) => String(v ?? '').replace(/[\s+\-]/g, '')
+
+function validarNumero(valor) {
+  if (!/^\d{8,15}$/.test(normalizarNumero(valor))) {
+    return 'Tiene que tener entre 8 y 15 números, con código de país. Ejemplo: 5493881234567'
+  }
+}
+
+function textoEspera(st) {
+  if (st.estado === 'esperando_codigo') return `Esperando que escribas el código en WhatsApp... te quedan ${st.segundos} s`
+  if (st.estado === 'conectando' || st.estado === 'reconectando') return 'Conectando con WhatsApp...'
+  return 'Pidiendo el código a WhatsApp...'
+}
+
+/**
+ * Sigue la vinculación hasta conectado, error o vencimiento. Llama alCodigo una vez por código
+ * y alTick cada segundo. Si cancelado() da true, pide /cancelar. Devuelve {ok|cancelado|vencido|error}.
+ */
+async function seguirVinculacion({ cancelado, alCodigo, alTick }) {
+  let codigoVisto = null
+  for (;;) {
+    if (cancelado()) {
+      await pedir('POST', '/cancelar').catch(() => {})
+      return { cancelado: true }
+    }
+    let st
+    try {
+      st = await estadoGuardian()
+    } catch (err) {
+      return { error: mensajeDe(err) }
+    }
+    if (!st) return { error: 'Se cortó la conexión con el guardián.' }
+    if (st.estado === 'conectado') return { ok: true }
+    if (st.error && (st.estado === 'sin_vincular' || st.estado === 'apagado')) return { error: st.error }
+    if (st.estado === 'esperando_codigo' && st.codigo) {
+      if (st.codigo !== codigoVisto) {
+        codigoVisto = st.codigo
+        alCodigo(st)
+      }
+      if (st.segundos <= 0) {
+        await pedir('POST', '/cancelar').catch(() => {})
+        return { vencido: true }
+      }
+    }
+    alTick(st)
+    await dormir(1000)
+  }
+}
+
+// ---------- menú interactivo ----------
+
+async function menuPrincipal() {
+  await arranqueInicial()
+  for (;;) {
+    limpiarPantalla()
+    const e = await estadoActual()
+    dibujarEncabezado(e)
+    const eleccion = await p.select({ message: '¿Qué querés hacer?', options: opcionesMenu(e) })
+    if (p.isCancel(eleccion) || eleccion === 'salir') break
+    await correrAccion(eleccion, e)
+    await pausa()
+  }
+  limpiarPantalla()
+  p.outro('Chau. Para volver al menú, escribí: boticaria')
+}
+
+/**
+ * Al abrir: si el bot está vinculado y apagado, lo enciende solo (modo normal).
+ * Si todavía no hay WhatsApp vinculado, arranca el asistente de vinculación.
+ */
+async function arranqueInicial() {
+  let e = await estadoActual()
+  if (e.falta) return
+  const haySesion = fs.existsSync(path.join(DATOS, 'sesion'))
+  if (!e.activo && (e.numero || haySesion)) {
+    limpiarPantalla()
+    const s = p.spinner()
+    s.start('Encendiendo el bot...')
+    const st = await asegurarGuardian({ soloPanel: false }).catch(() => null)
+    if (st) s.stop(`Bot encendido: ${nombreEstado(st)}.`)
+    else s.error('El guardián no arrancó. Mirá "Estado y registro".')
+    e = await estadoActual()
+  }
+  if (!e.numero) await asistenteInicial()
+}
+
+/** Primera vez: vincular WhatsApp antes del menú. Ctrl+C lo saltea. */
+async function asistenteInicial() {
+  limpiarPantalla()
+  p.intro(pc.bold(pc.green(' la boticaria ')))
+  p.log.message('Primero vinculemos tu WhatsApp. Si no querés ahora, apretá Ctrl+C.')
+  await flujoVincular()
+  p.outro('Seguimos en el menú. Podés vincular después desde ahí.')
+}
+
+function opcionesMenu(e) {
+  const encendido = e.activo && e.estado !== 'apagado'
+  return [
+    { value: 'bot', label: encendido ? 'Apagar el bot' : 'Encender el bot', hint: encendido ? 'corta WhatsApp' : 'arranca el guardián' },
+    { value: 'vincular', label: 'Vincular WhatsApp', hint: 'con el código de 8 letras' },
+    { value: 'panel', label: 'Panel de control (web)', hint: 'para cambiar cosas desde el navegador' },
+    { value: 'mica', label: 'Mica (IA)', hint: 'clave de Groq' },
+    { value: 'estado', label: 'Estado y registro' },
+    { value: 'proteger', label: 'Que no se apague', hint: 'consejos y arranque automático' },
+    { value: 'actualizar', label: 'Actualizar' },
+    { value: 'salir', label: 'Salir' },
+  ]
+}
+
+const NECESITAN_INSTALACION = new Set(['bot', 'vincular', 'panel', 'mica', 'estado'])
+
+const ACCIONES = {
+  bot: (e) => (e.activo && e.estado !== 'apagado' ? apagarBot() : encenderBot(e)),
+  vincular: () => flujoVincular(),
+  panel: () => flujoPanel(),
+  mica: () => flujoMica(),
+  estado: () => flujoEstado(),
+  proteger: () => flujoProteger(),
+  actualizar: () => flujoActualizar(),
+}
+
+/** Corre una opción del menú. Los errores se muestran y se vuelve al menú. */
+async function correrAccion(accion, e) {
+  if (e.falta && NECESITAN_INSTALACION.has(accion)) {
+    p.log.warn('Falta instalar la boticaria. Corré instalar primero.')
+    return
+  }
+  try {
+    await ACCIONES[accion](e)
+  } catch (err) {
+    p.log.error(mensajeDe(err))
+  }
+  // (la pausa la hace el menú para que los resultados se vean)
+}
+
+async function apagarBot() {
+  const ok = await p.confirm({ message: '¿Apagamos el bot? WhatsApp deja de responder hasta que lo vuelvas a encender.', initialValue: false })
+  if (p.isCancel(ok) || !ok) return
+  const s = p.spinner()
+  s.start('Apagando el bot...')
+  try {
+    await pedir('POST', '/apagar')
+    s.stop('El bot quedó apagado.')
+  } catch (err) {
+    s.error(mensajeDe(err))
+  }
+}
+
+async function encenderBot(e) {
+  const s = p.spinner()
+  s.start('Encendiendo el bot...')
+  let estado
+  try {
+    estado = e.activo ? await pedir('POST', '/encender') : await asegurarGuardian({ soloPanel: false })
+  } catch (err) {
+    s.error(mensajeDe(err))
+    return
+  }
+  if (!estado) {
+    s.error('El guardián no arrancó. Mirá "Estado y registro" para ver por qué.')
+    return
+  }
+  if (estado.estado === 'sin_vincular') {
+    s.stop('El bot está encendido, pero WhatsApp no está vinculado.')
+    const ok = await p.confirm({ message: '¿Vinculamos WhatsApp ahora?', initialValue: true })
+    if (!p.isCancel(ok) && ok) await flujoVincular()
+    return
+  }
+  s.stop(`Bot encendido: ${nombreEstado(estado)}.`)
+}
+
+function mostrarCodigo(codigo) {
+  const bonito = codigo.length === 8 ? `${codigo.slice(0, 4)}-${codigo.slice(4)}` : codigo
+  p.note(
+    [
+      '',
+      `   ${bonito}`,
+      '',
+      'Pasos en el teléfono:',
+      '1. WhatsApp → Dispositivos vinculados',
+      '2. Vincular un dispositivo',
+      '3. Vincular con número de teléfono',
+      '4. Escribí el código de arriba',
+    ].join('\n'),
+    'Código de vinculación'
+  )
+}
+
+async function flujoVincular() {
+  const e = await estadoActual()
+  if (e.numero) {
+    p.log.info(`Ya está vinculado al ${enmascarar(e.numero)}.`)
+    const cerrar = await p.confirm({ message: '¿Cerramos la sesión de WhatsApp? Después hay que volver a vincular.', initialValue: false })
+    if (!p.isCancel(cerrar) && cerrar) await cerrarSesion()
+    return
+  }
+  const numero = await p.text({
+    message: 'Escribí el número de WhatsApp, con código de país y sin el +',
+    placeholder: '5493881234567',
+    validate: validarNumero,
+  })
+  if (p.isCancel(numero)) return
+
+  const ui = { s: p.spinner() }
+  ui.s.start('Preparando el guardián...')
+  try {
+    if (!(await asegurarGuardian({ soloPanel: true }))) {
+      ui.s.error('El guardián no arrancó. Mirá "Estado y registro".')
+      return
+    }
+    await pedir('POST', '/vincular', { numero: normalizarNumero(numero) })
+  } catch (err) {
+    ui.s.error(mensajeDe(err))
+    return
+  }
+
+  const r = await seguirVinculacion({
+    cancelado: () => ui.s.isCancelled,
+    alCodigo: (st) => {
+      ui.s.stop('Código generado.')
+      mostrarCodigo(st.codigo)
+      ui.s = p.spinner()
+      ui.s.start(textoEspera(st))
+    },
+    alTick: (st) => ui.s.message(textoEspera(st)),
+  })
+
+  if (r.ok) return ui.s.stop('¡Listo! WhatsApp quedó vinculado.')
+  if (r.cancelado) {
+    if (!ui.s.isCancelled) ui.s.stop('Cancelado. No se vinculó nada.')
+    return
+  }
+  ui.s.error(r.vencido ? 'Se venció el código.' : r.error || 'No se pudo vincular.')
+  const reintentar = await p.confirm({ message: '¿Probamos de nuevo?', initialValue: true })
+  if (!p.isCancel(reintentar) && reintentar) return flujoVincular()
+}
+
+async function cerrarSesion() {
+  const s = p.spinner()
+  s.start('Cerrando la sesión de WhatsApp...')
+  try {
+    await asegurarGuardian({ soloPanel: true })
+    await pedir('POST', '/cerrar-sesion')
+    s.stop('Sesión cerrada. WhatsApp quedó sin vincular.')
+  } catch (err) {
+    s.error(mensajeDe(err))
+  }
+}
+
+function mostrarPanel(info, red) {
+  const lineas = [pc.bold(info?.url || '(sin dirección)')]
+  if (red && info?.urlsRed?.length) {
+    lineas.push('', 'Desde la PC (misma Wi-Fi):')
+    for (const u of info.urlsRed) lineas.push(pc.bold(u))
+  }
+  lineas.push('')
+  if (red) lineas.push('La dirección de la PC solo anda conectada a la misma Wi-Fi.')
+  lineas.push(pc.yellow('El link tiene una llave privada: no lo compartas.'))
+  p.note(lineas.join('\n'), 'Panel de control')
+}
+
+/** Intenta abrir el link en el navegador (solo existe en Termux). Si no está, no pasa nada. */
+function abrirEnNavegador(url) {
+  try {
+    const hijo = spawn('termux-open-url', [url], { stdio: 'ignore', detached: true })
+    hijo.on('error', () => {})
+    hijo.unref()
+  } catch {}
+}
+
+async function flujoPanel() {
+  if (await webActivo()) {
+    const info = leerWeb()
+    mostrarPanel(info, Boolean(info?.urlsRed?.length))
+    const accion = await p.select({
+      message: 'El panel ya está andando. ¿Qué hacemos?',
+      options: [
+        { value: 'dejar', label: 'Dejarlo andando' },
+        { value: 'parar', label: 'Pararlo', hint: 'corta el acceso web' },
+      ],
+    })
+    if (p.isCancel(accion) || accion === 'dejar') return
+    const s = p.spinner()
+    s.start('Parando el panel...')
+    if (await apagarWeb()) s.stop('El panel quedó parado.')
+    else s.error('No pude parar el panel. Revisá los procesos de Termux.')
+    return
+  }
+
+  const modo = await p.select({
+    message: '¿Desde dónde querés abrir el panel?',
+    options: [
+      { value: 'local', label: 'Solo en este celular', hint: 'más seguro' },
+      { value: 'red', label: 'También desde la PC (misma Wi-Fi)' },
+    ],
+  })
+  if (p.isCancel(modo)) return
+  const red = modo === 'red'
+
+  const s = p.spinner()
+  s.start('Arrancando el panel...')
+  if (!(await asegurarGuardian({ soloPanel: true }))) {
+    s.error('El guardián no arrancó. Mirá "Estado y registro".')
+    return
+  }
+  const info = await encenderWeb({ red })
+  if (!info?.url) {
+    s.error(`El panel no arrancó. Mirá ${ARCHIVO_WEB_LOG}`)
+    return
+  }
+  s.stop('Panel listo.')
+  mostrarPanel(info, red)
+  abrirEnNavegador(info.url)
+}
+
+async function flujoMica() {
+  if (!(await asegurarGuardian({ soloPanel: true }))) {
+    p.log.error('El guardián no arrancó. Mirá "Estado y registro".')
+    return
+  }
+  const mica = await pedir('GET', '/mica')
+  p.note(
+    [mica.tieneClave ? 'Hay una clave guardada.' : 'Todavía no hay clave guardada.', 'La clave gratis se saca en https://console.groq.com/keys'].join('\n'),
+    'Mica (IA)'
+  )
+  const opciones = [{ value: 'pegar', label: mica.tieneClave ? 'Cambiar la clave' : 'Pegar una clave' }]
+  if (mica.tieneClave) opciones.push({ value: 'borrar', label: 'Borrar la clave guardada' })
+  opciones.push({ value: 'volver', label: 'Volver' })
+  const op = await p.select({ message: '¿Qué hacemos con la clave?', options: opciones })
+  if (p.isCancel(op) || op === 'volver') return
+
+  if (op === 'pegar') {
+    const clave = await p.password({ message: 'Pegá la clave (vacío = cancelar)' })
+    if (p.isCancel(clave) || !String(clave).trim()) return
+    const r = await pedir('POST', '/mica/clave', { clave: String(clave).trim() })
+    p.log.success(r.tieneClave ? 'Clave guardada. Mica ya puede usar la IA.' : 'No quedó ninguna clave guardada.')
+    return
+  }
+  const ok = await p.confirm({ message: '¿Borramos la clave de Mica?', initialValue: false })
+  if (p.isCancel(ok) || !ok) return
+  await pedir('POST', '/mica/clave', { clave: '' })
+  p.log.success('Clave borrada.')
+}
+
+async function flujoEstado() {
+  const e = await estadoActual()
+  const lineas = [`Estado: ${nombreEstado(e)}`, `Número: ${e.numero ? enmascarar(e.numero) : 'sin vincular'}`]
+  if (e.activo) lineas.push(`Versión: ${e.version || '?'}`, `Solo panel: ${e.soloPanel ? 'sí' : 'no'}`)
+  else lineas.push('El guardián no está andando.')
+  p.note(lineas.join('\n'), 'Estado')
+  const registro = ultimasLineas(40)
+  console.log(pc.dim(registro.length ? registro.join('\n') : '(todavía no hay registro)'))
+}
+
+async function flujoProteger() {
+  p.note(TEXTO_PROTEGER, 'Que no se apague')
+  const crear = await p.confirm({
+    message: '¿Creamos el arranque automático al prender el teléfono? (necesita la app Termux:Boot de F-Droid)',
+    initialValue: false,
+  })
+  if (p.isCancel(crear) || !crear) return
+  const archivo = path.join(os.homedir(), '.termux', 'boot', 'boticaria')
+  fs.mkdirSync(path.dirname(archivo), { recursive: true })
+  fs.writeFileSync(archivo, CONTENIDO_BOOT, { mode: 0o700 })
+  fs.chmodSync(archivo, 0o700)
+  p.log.success(`Listo: ${archivo}. Abrí Termux:Boot una vez para que quede activo.`)
+}
+
+async function flujoActualizar() {
+  const ok = await p.confirm({ message: '¿Actualizamos la boticaria ahora?', initialValue: true })
+  if (p.isCancel(ok) || !ok) return
+  p.log.step('Actualizando... no cierres Termux.')
+  const codigo = await correr('bash', [path.join(RAIZ, 'instalar'), '--actualizar'])
+  if (codigo === 0) p.log.success('Actualización terminada.')
+  else p.log.error(`La actualización terminó con error (código ${codigo}). Mirá el mensaje de arriba.`)
+}
+
+/** Corre un comando mostrando su salida en esta terminal. Devuelve el código de salida. */
+function correr(cmd, args) {
+  return new Promise((resolver) => {
+    const hijo = spawn(cmd, args, { stdio: 'inherit', cwd: RAIZ })
+    hijo.on('error', (err) => {
+      console.error(err.code === 'ENOENT' ? `No encontré "${cmd}" en este sistema.` : err.message)
+      resolver(1)
+    })
+    hijo.on('exit', (codigo) => resolver(codigo ?? 1))
+  })
+}
+
+// ---------- subcomandos (texto plano, sin preguntas) ----------
+
+async function subEstado() {
+  if (!leerClave()) return falta()
+  const e = await estadoActual()
+  if (e.aviso) {
+    console.log(e.aviso)
+    return 1
+  }
+  if (!e.activo) {
+    console.log('El bot está apagado.')
+    return 1
+  }
+  console.log(`Estado: ${e.estado}`)
+  console.log(`Número: ${e.numero ? enmascarar(e.numero) : 'sin vincular'}`)
+  console.log(`Versión: ${e.version || '?'}`)
+  console.log(`Solo panel: ${e.soloPanel ? 'sí' : 'no'}`)
+  return 0
+}
+
+async function subEncender() {
+  if (!leerClave()) return falta()
+  const e = await estadoActual()
+  if (e.activo && e.estado !== 'apagado') {
+    console.log(`El bot ya está encendido (${nombreEstado(e)}).`)
+    return 0
+  }
+  const estado = e.activo ? await pedir('POST', '/encender') : await asegurarGuardian({ soloPanel: false })
+  if (!estado) {
+    console.log('El guardián no arrancó. Mirá el registro: boticaria registro')
+    return 1
+  }
+  console.log(`Bot encendido (${nombreEstado(estado)}).`)
+  if (estado.estado === 'sin_vincular') console.log('WhatsApp no está vinculado. Usá: boticaria vincular <numero>')
+  return 0
+}
+
+async function subApagar() {
+  if (!leerClave()) return falta()
+  const e = await estadoActual()
+  if (!e.activo) {
+    console.log('El bot ya estaba apagado.')
+    return 0
+  }
+  await pedir('POST', '/apagar')
+  console.log('Bot apagado.')
+  return 0
+}
+
+async function subVincular(valor) {
+  if (!leerClave()) return falta()
+  const error = validarNumero(valor)
+  if (error) {
+    console.log(error)
+    return 1
+  }
+  const e = await estadoActual()
+  if (e.numero) {
+    console.log(`Ya está vinculado al ${enmascarar(e.numero)}. Para cambiarlo, cerrá la sesión desde el menú.`)
+    return 1
+  }
+  if (!(await asegurarGuardian({ soloPanel: true }))) {
+    console.log('El guardián no arrancó. Mirá el registro: boticaria registro')
+    return 1
+  }
+  await pedir('POST', '/vincular', { numero: normalizarNumero(valor) })
+
+  let cancelado = false
+  const alCtrlC = () => {
+    cancelado = true
+  }
+  process.once('SIGINT', alCtrlC)
+  const r = await seguirVinculacion({
+    cancelado: () => cancelado,
+    alCodigo: (st) => {
+      mostrarCodigo(st.codigo)
+      console.log(`Código: ${st.codigo}. Esperando que lo escribas en WhatsApp (Ctrl+C cancela).`)
+    },
+    alTick: () => {},
+  })
+  process.removeListener('SIGINT', alCtrlC)
+
+  if (r.ok) {
+    console.log('WhatsApp vinculado. El bot ya se conecta.')
+    return 0
+  }
+  if (r.cancelado) console.log('Cancelado. No se vinculó nada.')
+  else if (r.vencido) console.log('Se venció el código. Probá de nuevo.')
+  else console.log(r.error || 'No se pudo vincular.')
+  return 1
+}
+
+async function subPanel(red) {
+  if (!leerClave()) return falta()
+  let info = null
+  if (await webActivo()) {
+    info = leerWeb()
+    // si ya anda con el mismo alcance, se reusa el link; si no, se reinicia para aplicar --red
+    if (Boolean(info?.urlsRed?.length) !== red) {
+      await apagarWeb()
+      info = null
+    }
+  }
+  if (!info) {
+    if (!(await asegurarGuardian({ soloPanel: true }))) {
+      console.log('El guardián no arrancó. Mirá el registro: boticaria registro')
+      return 1
+    }
+    info = await encenderWeb({ red })
+    if (!info?.url) {
+      console.log(`El panel no arrancó. Mirá ${ARCHIVO_WEB_LOG}`)
+      return 1
+    }
+  }
+  console.log(`Panel: ${info.url}`)
+  if (red && info.urlsRed?.length) for (const u of info.urlsRed) console.log(`Desde la PC (misma Wi-Fi): ${u}`)
+  console.log('El link tiene una llave privada: no lo compartas.')
+  return 0
+}
+
+function subRegistro() {
+  const lineas = ultimasLineas(40)
+  console.log(lineas.length ? lineas.join('\n') : '(todavía no hay registro)')
+  return 0
+}
+
+async function subActualizar() {
+  if (!leerClave()) return falta()
+  return correr('bash', [path.join(RAIZ, 'instalar'), '--actualizar'])
+}
+
+// ---------- arranque ----------
+
+async function principal() {
+  const [orden, ...resto] = process.argv.slice(2)
+  if (orden === undefined) {
+    await menuPrincipal()
+    return 0
+  }
+  switch (orden) {
+    case 'estado':
+      return subEstado()
+    case 'encender':
+      return subEncender()
+    case 'apagar':
+      return subApagar()
+    case 'vincular':
+      return subVincular(resto.join(''))
+    case 'panel':
+      return subPanel(resto.includes('--red'))
+    case 'registro':
+      return subRegistro()
+    case 'actualizar':
+      return subActualizar()
+    case 'ayuda':
+    case '--help':
+    case '-h':
+      console.log(AYUDA)
+      return 0
+    default:
+      console.log(`No conozco el comando "${orden}".\n`)
+      console.log(AYUDA)
+      return 1
+  }
+}
+
+principal()
+  .then((codigo) => process.exit(codigo ?? 0))
+  .catch((err) => {
+    console.error(mensajeDe(err))
+    process.exit(1)
+  })
