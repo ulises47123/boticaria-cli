@@ -1,1 +1,0 @@
-# sha256 de los nano en español ya compilados (releases nano-es-<versión>). Formato de sha256sum.

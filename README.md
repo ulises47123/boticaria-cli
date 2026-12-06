@@ -80,11 +80,11 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 
 ## Extras para la terminal
 
-El instalador también deja la terminal lista para usar, en español:
+El instalador también deja la terminal lista para usar:
 
 | Programa | Qué es | En español |
 |---|---|---|
-| **nano** | Editor de texto | Se borra el nano de Termux (viene solo en inglés) y se pone uno compilado con la traducción oficial al español. Para usarlo en inglés: `NANO_INGLES=1 nano` |
+| **nano** | Editor de texto (alias `nota`) | El de Termux, en inglés |
 | **mpv** | Reproductor | Todos los mensajes de las teclas en español (`~/.config/mpv`) |
 | **ranger** | Explorador de archivos | Comandos en español (`:borrar`, `:renombrar`, `:carpeta`, `:nueva_carpeta`, `:ir_descargas`) y ayuda en español con `g?` |
 | **ytfzf** | Buscar y escuchar YouTube | Solo audio, con miniaturas dibujadas en la terminal |
