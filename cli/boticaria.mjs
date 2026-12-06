@@ -26,6 +26,8 @@ import {
   ultimasLineas,
   dormir,
 } from './cliente.mjs'
+import { estaEncendido, encender, apagar, estadoClaves, guardarClave } from '../bot/desarrollador.js'
+import { PROVEEDORES_IA } from '../bot/flujos-tipos.js'
 
 
 // ---------- textos y estado ----------
@@ -44,7 +46,11 @@ Uso:
   boticaria musica <busca>   busca en YouTube y escucha (ytfzf)
   boticaria archivos         explora los archivos (ranger)
   boticaria actualizar       actualiza la boticaria
-  boticaria desarrollador    abre el editor de flujos (modo desarrollador)
+  boticaria desarrollador    menú del modo desarrollador (flujos con nodos)
+  boticaria desarrollador on|off|estado|claves|abrir
+                             on: lo enciende · off: lo apaga · estado: cómo está
+                             claves: claves de las IAs · abrir: abre el editor
+                             (el modo solo se enciende desde Termux, con «on»)
   boticaria ayuda            muestra esta ayuda`
 
 const NOMBRE_ESTADO = {
@@ -361,12 +367,12 @@ function opcionesMenu(e) {
     { value: 'archivos', label: 'Archivos', hint: 'explorar el celular (ranger)' },
     { value: 'nombre', label: 'Tu nombre', hint: 'el saludo de Termux' },
     { value: 'actualizar', label: 'Actualizar' },
-    { value: 'desarrollador', label: 'Modo desarrollador', hint: 'flujos con nodos, estilo n8n' },
+    { value: 'desarrollador', label: 'Modo desarrollador', hint: estaEncendido(DATOS) ? 'encendido · flujos con nodos' : 'apagado' },
     { value: 'salir', label: 'Salir' },
   ]
 }
 
-const NECESITAN_INSTALACION = new Set(['bot', 'vincular', 'panel', 'mica', 'estado', 'desarrollador'])
+const NECESITAN_INSTALACION = new Set(['bot', 'vincular', 'panel', 'mica', 'estado'])
 
 const ACCIONES = {
   bot: (e) => (e.activo && e.estado !== 'apagado' ? apagarBot() : encenderBot(e)),
@@ -610,17 +616,12 @@ async function panelParaFlujos() {
   return info
 }
 
-async function flujoDesarrollador() {
-  p.note(
-    [
-      'Armá automatizaciones uniendo bloques, como en n8n:',
-      'cuando pasa algo (un comando, una palabra, una hora) el bot revisa',
-      'condiciones y hace cosas: responder, preguntarle a Mica, llamar a una',
-      'página, guardar contadores o correr tu propio código.',
-      'Cada flujo se puede probar, exportar e importar.',
-    ].join('\n'),
-    'Modo desarrollador',
-  )
+/** Abre el editor de flujos: deja andando el panel y muestra las direcciones. */
+async function flujoAbrirEditor() {
+  if (!leerClave()) {
+    p.log.warn('Falta instalar la boticaria. Corré instalar primero.')
+    return
+  }
   const s = p.spinner()
   s.start('Abriendo el editor de flujos...')
   const info = await panelParaFlujos()
@@ -637,18 +638,166 @@ async function flujoDesarrollador() {
   abrirEnNavegador(url)
 }
 
-async function subDesarrollador() {
-  if (!leerClave()) return falta()
-  const info = await panelParaFlujos()
-  if (info.error) {
-    console.log(info.error)
-    return 1
+async function flujoDesarrollador() {
+  if (!estaEncendido(DATOS)) {
+    p.note(
+      [
+        'Un editor visual de flujos estilo n8n: conectás bloques para que el bot haga cosas a tu medida — IAs como Gemini, Grok, NVIDIA u OpenRouter, bases de datos SQLite, bajar videos de enlaces, cerrar el grupo a una hora, comandos de Termux y más.',
+        '',
+        pc.yellow('Con el modo encendido, los flujos pueden correr comandos en este celu y bajar archivos. Cualquiera que tenga el enlace del panel podría programarlos: no lo compartas.'),
+      ].join('\n'),
+      'Modo desarrollador',
+    )
+    const quiere = await p.confirm({ message: '¿Encender el modo desarrollador?', initialValue: false })
+    if (p.isCancel(quiere) || !quiere) return
+    encender(DATOS)
+    p.log.success('Modo desarrollador encendido.')
   }
-  console.log(`Editor de flujos: ${aEditorDeFlujos(info.url)}`)
-  console.log('El link tiene una llave privada: no lo compartas.')
-  abrirEnNavegador(aEditorDeFlujos(info.url))
-  return 0
+  for (;;) {
+    const op = await p.select({
+      message: 'Modo desarrollador',
+      options: [
+        { value: 'abrir', label: 'Abrir el editor', hint: 'panel web de flujos' },
+        { value: 'claves', label: 'Claves de IA', hint: 'Gemini, Grok, OpenRouter...' },
+        { value: 'apagar', label: 'Apagar el modo desarrollador' },
+        { value: 'volver', label: 'Volver' },
+      ],
+    })
+    if (p.isCancel(op) || op === 'volver') return
+    if (op === 'claves') await menuClaves()
+    else if (op === 'abrir') await flujoAbrirEditor()
+    else {
+      const ok = await p.confirm({ message: '¿Apagamos el modo desarrollador?', initialValue: false })
+      if (p.isCancel(ok) || !ok) continue
+      apagar(DATOS)
+      p.log.info('Apagado: el bot deja de correr flujos. Tus flujos quedan guardados.')
+      return
+    }
+  }
 }
+
+/** Menú de las claves de cada IA. La clave nunca se muestra. */
+async function menuClaves() {
+  for (;;) {
+    const cargadas = estadoClaves(DATOS)
+    const op = await p.select({
+      message: 'Claves de IA',
+      options: [
+        ...Object.entries(PROVEEDORES_IA).map(([id, prov]) => ({
+          value: id,
+          label: prov.nombre,
+          hint: !prov.clave ? 'no necesita clave' : cargadas[id] ? 'cargada ✓' : 'sin cargar',
+        })),
+        { value: 'volver', label: 'Volver' },
+      ],
+    })
+    if (p.isCancel(op) || op === 'volver') return
+    await editarClave(op)
+  }
+}
+
+async function editarClave(id) {
+  const prov = PROVEEDORES_IA[id]
+  if (!prov.clave) {
+    p.note('Ollama corre en tu celu o tu PC y no necesita clave. En el bloque poné la dirección si no es http://127.0.0.1:11434/v1', prov.nombre)
+    return
+  }
+  const lineas = []
+  if (prov.donde) lineas.push(`Conseguila en https://${prov.donde}`)
+  if (prov.modelo) lineas.push(`Modelo recomendado: ${prov.modelo}`)
+  if (!prov.donde) lineas.push('La dirección y el modelo se ponen en el bloque.')
+  p.note(lineas.join('\n'), prov.nombre)
+
+  if (estadoClaves(DATOS)[id]) {
+    const accion = await p.select({
+      message: `${prov.nombre}: ¿qué hacemos?`,
+      options: [
+        { value: 'cambiar', label: 'Cambiarla' },
+        { value: 'borrar', label: 'Borrarla' },
+        { value: 'volver', label: 'Volver' },
+      ],
+    })
+    if (p.isCancel(accion) || accion === 'volver') return
+    if (accion === 'borrar') {
+      try {
+        guardarClave(DATOS, id, '')
+        p.log.success('Clave borrada.')
+      } catch (e) {
+        p.log.error(e.message)
+      }
+      return
+    }
+  }
+  const clave = await p.password({ message: 'Pegá la clave (no se muestra)', mask: '•' })
+  if (p.isCancel(clave) || !String(clave).trim()) return
+  try {
+    guardarClave(DATOS, id, String(clave).trim())
+    p.log.success('Clave guardada.')
+  } catch (e) {
+    p.log.error(e.message)
+  }
+}
+
+async function subDesarrollador(accion) {
+  switch (accion) {
+    case undefined:
+      await flujoDesarrollador()
+      return 0
+    case 'on':
+    case 'encender':
+      encender(DATOS)
+      console.log('Modo desarrollador encendido.')
+      console.log('Ojo: los flujos pueden correr comandos en este celu y bajar archivos. No compartas el enlace del panel.')
+      console.log('Abrilo con: boticaria desarrollador abrir')
+      return 0
+    case 'off':
+    case 'apagar':
+      apagar(DATOS)
+      console.log('Modo desarrollador apagado.')
+      return 0
+    case 'estado': {
+      const claves = estadoClaves(DATOS)
+      const cargadas = Object.keys(PROVEEDORES_IA)
+        .filter((id) => claves[id])
+        .map((id) => PROVEEDORES_IA[id].nombre)
+      console.log(estaEncendido(DATOS) ? 'encendido' : 'apagado')
+      console.log(`Claves de IA cargadas: ${cargadas.length ? cargadas.join(', ') : 'ninguna'}`)
+      return 0
+    }
+    case 'claves':
+      await menuClaves()
+      return 0
+    case 'abrir': {
+      if (!estaEncendido(DATOS)) {
+        console.log('Está apagado. Encendelo con: boticaria desarrollador on')
+        return 1
+      }
+      if (!leerClave()) return falta()
+      const info = await panelParaFlujos()
+      if (info.error) {
+        console.log(info.error)
+        return 1
+      }
+      console.log(`Editor de flujos: ${aEditorDeFlujos(info.url)}`)
+      console.log('El link tiene una llave privada: no lo compartas.')
+      abrirEnNavegador(aEditorDeFlujos(info.url))
+      return 0
+    }
+    default:
+      console.log(AYUDA_DESARROLLADOR)
+      return 1
+  }
+}
+
+const AYUDA_DESARROLLADOR = `boticaria desarrollador: el modo desarrollador (flujos con nodos). Viene apagado.
+
+Uso:
+  boticaria desarrollador           menú del modo desarrollador
+  boticaria desarrollador on        lo enciende (solo desde Termux)
+  boticaria desarrollador off       lo apaga; los flujos quedan guardados
+  boticaria desarrollador estado    muestra si está encendido y las claves cargadas
+  boticaria desarrollador claves    carga o borra las claves de las IAs
+  boticaria desarrollador abrir     abre el editor de flujos (con el modo encendido)`
 
 async function flujoMica() {
   if (!(await asegurarGuardian({ soloPanel: true }))) {
@@ -892,7 +1041,7 @@ async function principal() {
       return subActualizar()
     case 'desarrollador':
     case 'dev':
-      return subDesarrollador()
+      return subDesarrollador(resto[0])
     case 'ayuda':
     case '--help':
     case '-h':

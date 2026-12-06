@@ -29,6 +29,7 @@ export const CATEGORIAS = {
   condicion: { nombre: 'Condiciones', descripcion: 'Elegir un camino: sí o no', color: '#FFC94D', icono: '◆' },
   logica: { nombre: 'Lógica', descripcion: 'Variables, esperas, azar y código', color: '#00E5FF', icono: '⚙' },
   accion: { nombre: 'Acciones', descripcion: 'Lo que hace el bot', color: '#B4FF39', icono: '✦' },
+  avanzado: { nombre: 'Avanzado', descripcion: 'IAs, base de datos, descargas, grupos y Termux', color: '#A78BFA', icono: '⚡' },
 }
 
 // Variables que siempre están (además de las que guarden los nodos).
@@ -46,6 +47,7 @@ export const VARIABLES = {
   dia: 'El día de la semana',
   azar: 'Un número al azar de 1 a 100',
   error: 'Qué falló (en las salidas «error»)',
+  mencion: 'El primer número mencionado con @ (vacío si no hay)',
 }
 
 const OPERADORES_TEXTO = { contiene: 'contiene', igual: 'es igual a', empieza: 'empieza con', termina: 'termina con', regex: 'coincide con la expresión', vacio: 'está vacío' }
@@ -297,6 +299,114 @@ export const TIPOS_NODO = {
     salidas: ['siguiente'],
     campos: [{ clave: 'texto', tipo: 'texto', etiqueta: 'Texto', defecto: 'Pasó por acá: {texto}', max: 500 }],
   },
+
+  // ---------- avanzado (todo flujo corre solo con el modo desarrollador encendido desde Termux) ----------
+  // «ayuda» a nivel de tipo: el editor la muestra arriba del formulario.
+  'logica.extraer': {
+    categoria: 'logica',
+    nombre: 'Sacar datos del texto',
+    descripcion: 'Busca enlaces, #etiquetas, @menciones, números o correos. Sí: encontró lo elegido.',
+    salidas: ['si', 'no'],
+    campos: [
+      { clave: 'texto', tipo: 'texto', etiqueta: 'Texto donde buscar', defecto: '{texto}', max: 500 },
+      { clave: 'buscar', tipo: 'opcion', etiqueta: 'Seguir por «sí» si hay', defecto: 'enlace', opciones: { enlace: 'un enlace', etiqueta: 'una #etiqueta', mencion: 'una @mención', numero: 'un número', email: 'un correo', algo: 'cualquiera de esos' } },
+    ],
+    ayuda: 'Deja {enlace}, {enlaces}, {etiqueta}, {etiquetas}, {mencion}, {menciones}, {numero_hallado}, {numeros} y {email}.',
+  },
+  'avanzado.ia': {
+    categoria: 'avanzado',
+    nombre: 'Preguntar a una IA',
+    descripcion: 'Gemini, Grok, NVIDIA, OpenRouter, Groq, DeepSeek, OpenAI, Mistral u Ollama. La clave se carga aparte.',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'proveedor', tipo: 'opcion', etiqueta: 'IA', defecto: 'gemini', opciones: { gemini: 'Google Gemini', grok: 'xAI Grok', nvidia: 'NVIDIA', openrouter: 'OpenRouter', groq: 'Groq', deepseek: 'DeepSeek', openai: 'OpenAI', mistral: 'Mistral', ollama: 'Ollama (en el celu o la PC)', personalizado: 'Otra (compatible con OpenAI)' } },
+      { clave: 'modelo', tipo: 'texto', etiqueta: 'Modelo (vacío = el recomendado)', defecto: '', max: 120 },
+      { clave: 'url', tipo: 'texto', etiqueta: 'Dirección de la API (solo para «Otra» u Ollama)', defecto: '', max: 300 },
+      { clave: 'sistema', tipo: 'textoLargo', etiqueta: 'Instrucciones (cómo tiene que contestar)', defecto: 'Respondé corto y claro, en español rioplatense.' },
+      { clave: 'pregunta', tipo: 'textoLargo', etiqueta: 'Pregunta', defecto: '{args}' },
+      { clave: 'memoria', tipo: 'booleano', etiqueta: 'Recordar la charla de cada chat', defecto: false },
+      { clave: 'variable', tipo: 'texto', etiqueta: 'Guardar la respuesta en', defecto: 'respuesta', max: 40 },
+    ],
+    ayuda: 'Las claves se cargan en «Claves de IA» (o en Termux: boticaria desarrollador claves). Nunca quedan en el flujo ni se exportan.',
+  },
+  'avanzado.sql': {
+    categoria: 'avanzado',
+    nombre: 'Base de datos (SQLite)',
+    descripcion: 'Guarda y consulta datos en una base SQLite del celu. Los valores van con ? (así nadie te mete SQL).',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'base', tipo: 'texto', etiqueta: 'Nombre de la base', defecto: 'mibase', max: 40 },
+      { clave: 'consulta', tipo: 'codigo', etiqueta: 'SQL (las {variables} no se reemplazan acá: usá ?)', defecto: 'CREATE TABLE IF NOT EXISTS notas (id INTEGER PRIMARY KEY, chat TEXT, autor TEXT, texto TEXT, fecha TEXT DEFAULT CURRENT_TIMESTAMP)' },
+      { clave: 'parametros', tipo: 'textoLargo', etiqueta: 'Valores para cada ? (uno por renglón, con variables)', defecto: '' },
+      { clave: 'variable', tipo: 'texto', etiqueta: 'Guardar el resultado en', defecto: 'filas', max: 40 },
+    ],
+    ayuda: 'Un SELECT deja {filas} (la lista), {filas_cantidad} y {filas_primera.columna}. Los que cambian datos dejan {filas_cambios} y {filas_id}. En la prueba la base se abre solo para leer.',
+  },
+  'avanzado.descargar': {
+    categoria: 'avanzado',
+    nombre: 'Bajar video o página',
+    descripcion: 'Toma el primer enlace del texto, baja el video, el audio o el texto y lo manda al chat (usa yt-dlp).',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'enlace', tipo: 'texto', etiqueta: 'Texto con el enlace', defecto: '{texto}', max: 1000 },
+      { clave: 'entregar', tipo: 'opcion', etiqueta: 'Qué mandar', defecto: 'video', opciones: { video: 'El video', audio: 'Solo el audio', texto: 'El texto en un mensaje', txt: 'El texto en un archivo .txt', ambos: 'El video y el .txt', nada: 'Nada (solo guardar los datos)' } },
+      { clave: 'calidad', tipo: 'opcion', etiqueta: 'Calidad', defecto: 'media', opciones: { baja: 'Liviana (hasta 480p)', media: 'Media (hasta 720p)', alta: 'La mejor que entre' } },
+      { clave: 'buscar', tipo: 'booleano', etiqueta: 'Si no hay enlace, buscar el texto (o la #etiqueta) en YouTube', defecto: false },
+      { clave: 'maxMB', tipo: 'numero', etiqueta: 'Tamaño máximo (MB)', defecto: 50, min: 1, max: 100 },
+      { clave: 'variable', tipo: 'texto', etiqueta: 'Guardar los datos en', defecto: 'descarga', max: 40 },
+    ],
+    ayuda: 'Deja {descarga.titulo}, {descarga.autor}, {descarga.duracion}, {descarga.url} y {descarga.descripcion}. En la prueba solo se leen los datos, no se baja nada.',
+  },
+  'avanzado.archivo': {
+    categoria: 'avanzado',
+    nombre: 'Mandar archivo o imagen',
+    descripcion: 'Manda al chat una imagen, video, audio o documento desde una dirección de internet.',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'origen', tipo: 'texto', etiqueta: 'Dirección (https://...)', defecto: '', max: 1000 },
+      { clave: 'tipo', tipo: 'opcion', etiqueta: 'Mandar como', defecto: 'auto', opciones: { auto: 'Automático', imagen: 'Imagen', video: 'Video', audio: 'Audio', documento: 'Documento' } },
+      { clave: 'leyenda', tipo: 'texto', etiqueta: 'Texto que lo acompaña', defecto: '', max: 1000 },
+    ],
+  },
+  'avanzado.grupo': {
+    categoria: 'avanzado',
+    nombre: 'Administrar el grupo',
+    descripcion: 'Cerrar o abrir el grupo, cambiar nombre o descripción, sacar o hacer admin. El bot tiene que ser admin.',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'accion', tipo: 'opcion', etiqueta: 'Qué hacer', defecto: 'cerrar', opciones: { cerrar: 'Cerrar (solo admins escriben)', abrir: 'Abrir (todos escriben)', nombre: 'Cambiar el nombre', descripcion: 'Cambiar la descripción', sacar: 'Sacar a una persona', admin: 'Hacer admin a una persona', quitarAdmin: 'Quitarle el admin a una persona' } },
+      { clave: 'grupo', tipo: 'texto', etiqueta: 'Grupo (vacío = el chat del mensaje)', defecto: '', max: 120 },
+      { clave: 'valor', tipo: 'texto', etiqueta: 'Nombre, descripción o persona (número o {mencion})', defecto: '', max: 500 },
+    ],
+  },
+  'avanzado.termux': {
+    categoria: 'avanzado',
+    nombre: 'Comando de Termux',
+    descripcion: 'Corre un comando en el celu (por ejemplo termux-notification o un script tuyo). En la prueba no se corre.',
+    salidas: ['ok', 'error'],
+    campos: [
+      { clave: 'comando', tipo: 'codigo', etiqueta: 'Comando (las {variables} no se reemplazan: usá $1, $2... o $BOTI_TEXTO)', defecto: 'echo "Hola $1"' },
+      { clave: 'argumentos', tipo: 'textoLargo', etiqueta: 'Valores para $1, $2... (uno por renglón, con variables)', defecto: '{autor}' },
+      { clave: 'segundos', tipo: 'numero', etiqueta: 'Tiempo máximo (segundos)', defecto: 20, min: 1, max: 300 },
+      { clave: 'variable', tipo: 'texto', etiqueta: 'Guardar lo que imprime en', defecto: 'salida', max: 40 },
+    ],
+    ayuda: 'Las variables del mensaje también llegan como $BOTI_TEXTO, $BOTI_ARGS, $BOTI_AUTOR, $BOTI_NUMERO, $BOTI_CHAT y $BOTI_GRUPO.',
+  },
+}
+
+// Las IAs que entiende «Preguntar a una IA»: todas hablan el formato de OpenAI (chat/completions).
+// La clave de cada una se guarda aparte (claves-ia.json en la carpeta de datos), nunca en el flujo.
+export const PROVEEDORES_IA = {
+  gemini: { nombre: 'Google Gemini', base: 'https://generativelanguage.googleapis.com/v1beta/openai', modelo: 'gemini-2.5-flash', clave: true, donde: 'aistudio.google.com/apikey' },
+  grok: { nombre: 'xAI Grok', base: 'https://api.x.ai/v1', modelo: 'grok-3-mini', clave: true, donde: 'console.x.ai' },
+  nvidia: { nombre: 'NVIDIA', base: 'https://integrate.api.nvidia.com/v1', modelo: 'meta/llama-3.3-70b-instruct', clave: true, donde: 'build.nvidia.com' },
+  openrouter: { nombre: 'OpenRouter', base: 'https://openrouter.ai/api/v1', modelo: 'openrouter/auto', clave: true, donde: 'openrouter.ai/keys' },
+  groq: { nombre: 'Groq', base: 'https://api.groq.com/openai/v1', modelo: 'llama-3.3-70b-versatile', clave: true, donde: 'console.groq.com/keys' },
+  deepseek: { nombre: 'DeepSeek', base: 'https://api.deepseek.com/v1', modelo: 'deepseek-chat', clave: true, donde: 'platform.deepseek.com' },
+  openai: { nombre: 'OpenAI', base: 'https://api.openai.com/v1', modelo: 'gpt-4o-mini', clave: true, donde: 'platform.openai.com/api-keys' },
+  mistral: { nombre: 'Mistral', base: 'https://api.mistral.ai/v1', modelo: 'mistral-small-latest', clave: true, donde: 'console.mistral.ai' },
+  ollama: { nombre: 'Ollama', base: 'http://127.0.0.1:11434/v1', modelo: 'llama3.2', clave: false, donde: '' },
+  personalizado: { nombre: 'Otra (compatible con OpenAI)', base: '', modelo: '', clave: true, donde: '' },
 }
 
 // ---------- normalizar (lo usan el guardián y el bot antes de guardar o ejecutar) ----------
@@ -423,5 +533,5 @@ export function normalizarFlujos(entrada) {
 
 /** Todo lo que el editor necesita saber (GET /flujos/tipos). */
 export function catalogo() {
-  return { version: VERSION_FLUJOS, limites: LIMITES, categorias: CATEGORIAS, variables: VARIABLES, tipos: TIPOS_NODO }
+  return { version: VERSION_FLUJOS, limites: LIMITES, categorias: CATEGORIAS, variables: VARIABLES, tipos: TIPOS_NODO, proveedores: Object.fromEntries(Object.entries(PROVEEDORES_IA).map(([k, p]) => [k, { nombre: p.nombre, clave: p.clave, donde: p.donde, modelo: p.modelo }])) }
 }

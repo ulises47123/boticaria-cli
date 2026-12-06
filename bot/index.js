@@ -28,7 +28,8 @@ import { audioDelVideo, stickerAnimado, stickerAnimadoConSonido, stickerEstatico
 import { descargar } from './youtube.js'
 import { aCircular } from './circular.js'
 import { esStickerAnimado, stickerAImagen } from './convertir.js'
-import { admitir, expulsar, gifDeExpulsion } from './grupo.js'
+import { administrarGrupo, admitir, expulsar, gifDeExpulsion, mencionesDe } from './grupo.js'
+import { claveDe as claveDeIA, crearInterruptor } from './desarrollador.js'
 import { preguntarAMica, separarTono } from './mica.js'
 import { coincide, crearMemoria, dispararFlujos, iniciarReloj } from './flujos.js'
 
@@ -1163,6 +1164,10 @@ function moduloDe(id, ctx) {
 // Lo que los flujos recuerdan (contadores, variables «siempre») queda en la carpeta de datos.
 const memoriaFlujos = crearMemoria('flujos-memoria.json')
 
+// Con el modo desarrollador apagado (es lo que viene) no corre ningún flujo. Se enciende desde Termux:
+// boticaria desarrollador on (crea el archivo «modo-desarrollador» en esta carpeta de datos).
+const desarrolladorEncendido = crearInterruptor('.')
+
 /** El medio que trae el mensaje mismo, con los nombres de los flujos. */
 function medioParaFlujos(contenido) {
   if (contenido?.imageMessage) return 'imagen'
@@ -1177,15 +1182,39 @@ function medioParaFlujos(contenido) {
 }
 
 /** Manda algo por la conexión viva; si WhatsApp no deja citar, va sin cita. */
-async function mandarDesdeFlujo(jid, cuerpo, citado = null) {
+async function mandarDesdeFlujo(jid, cuerpo, citado = null, limiteMs = 120000) {
   const sock = await conexionLista()
   try {
-    return await conLimite(sock.sendMessage(jid, cuerpo, citado ? { quoted: citado } : {}), 120000, 'WhatsApp tardó demasiado en recibir el mensaje.')
+    return await conLimite(sock.sendMessage(jid, cuerpo, citado ? { quoted: citado } : {}), limiteMs, 'WhatsApp tardó demasiado en recibir el mensaje.')
   } catch (error) {
-    if (citado && /not-acceptable/i.test(error?.message || '')) return mandarDesdeFlujo(jid, cuerpo, null)
+    if (citado && /not-acceptable/i.test(error?.message || '')) return mandarDesdeFlujo(jid, cuerpo, null, limiteMs)
     throw error
   }
 }
+
+/** Manda un archivo que bajó un flujo (video, audio, imagen o documento). Subir puede tardar: hasta 10 min. */
+function archivoDesdeFlujo(jid, archivo, { leyenda = '', citado = null } = {}) {
+  const fuente = { url: archivo.ruta }
+  const caption = leyenda || undefined
+  let cuerpo
+  if (archivo.tipo === 'imagen') cuerpo = { image: fuente, caption }
+  else if (archivo.tipo === 'video') cuerpo = { video: fuente, caption, mimetype: archivo.mimetype || 'video/mp4' }
+  else if (archivo.tipo === 'audio') cuerpo = { audio: fuente, mimetype: archivo.mimetype || 'audio/mpeg' }
+  else cuerpo = { document: fuente, mimetype: archivo.mimetype || 'application/octet-stream', fileName: archivo.nombre || 'archivo', caption }
+  return mandarDesdeFlujo(jid, cuerpo, citado, 600000)
+}
+
+async function grupoDesdeFlujo(jid, accion, valor) {
+  const sock = await conexionLista()
+  await conLimite(administrarGrupo(sock, jid, accion, valor), 60000, 'WhatsApp tardó demasiado en contestar.')
+}
+
+/** Lo que tienen todos los flujos, con o sin mensaje. */
+const herramientasComunes = () => ({
+  anotar: anotarDeFlujo,
+  grupo: grupoDesdeFlujo,
+  claveIA: async (proveedor) => claveDeIA('.', proveedor),
+})
 
 const anotarDeFlujo = (texto, nivel) => anotar(nivel === 'error' ? 'error' : 'comando', { modulo: 'flujos', comando: 'flujo', ok: nivel !== 'error', texto: String(texto).slice(0, 500) })
 
@@ -1221,7 +1250,8 @@ function herramientasDeReloj(jid) {
       throw new Error('Los comandos del bot necesitan un mensaje: no se pueden usar desde un disparador por horario.')
     },
     mica: (pregunta) => micaDesdeFlujo(pregunta, 'flujos', true),
-    anotar: anotarDeFlujo,
+    enviarArchivo: (archivo, extra = {}) => archivoDesdeFlujo(jid, archivo, { leyenda: extra.leyenda }),
+    ...herramientasComunes(),
   }
 }
 
@@ -1243,6 +1273,7 @@ async function atenderFlujos(sock, m, contenido, textoOriginal, cfg) {
     numero: '',
     nivel: 'todos',
     deMi: Boolean(m.key.fromMe),
+    menciones: mencionesDe(contenido),
   }
   // antes de buscar quién es (eso tarda) se mira si algún disparador puede coincidir
   if (!cfg.flujos.some((f) => f.activo && f.nodos.some((n) => coincide(n, evento)))) return false
@@ -1259,7 +1290,8 @@ async function atenderFlujos(sock, m, contenido, textoOriginal, cfg) {
     reaccionar: (emoji) => reaccionar(sock, chat, m, emoji),
     comando: (texto) => comandoDesdeFlujo(ctx, texto, quien),
     mica: (pregunta) => micaDesdeFlujo(pregunta, quien.numeros[0] || quien.jids[0] || '', quien.nivel === 'dueno'),
-    anotar: anotarDeFlujo,
+    enviarArchivo: (archivo, { leyenda = '', citar = false } = {}) => archivoDesdeFlujo(chat, archivo, { leyenda, citado: citar ? m : null }),
+    ...herramientasComunes(),
   }
   const { consumido, corridas } = dispararFlujos(cfg.flujos, evento, herramientas, { memoria: memoriaFlujos, zona: cfg.general.zona || '' })
   corridas.catch((e) => console.error(`[${hora()}] error en un flujo:`, e?.message || e))
@@ -1275,7 +1307,7 @@ export async function atender(sock, m) {
   recordarMedio(m, contenido) // se guarda aunque no traiga comando, por si es parte de un álbum
   const cfg = config()
   // Modo desarrollador: los flujos ven los mensajes antes. Si uno toma el comando, el bot no hace nada más.
-  if (cfg.flujos.length && (await atenderFlujos(sock, m, contenido, textoOriginal, cfg))) return
+  if (cfg.flujos.length && desarrolladorEncendido() && (await atenderFlujos(sock, m, contenido, textoOriginal, cfg))) return
   const esComando = /^[\/!.]/.test(textoOriginal)
   // sin comando solo interesa si hay respuestas automáticas o comandos con palabras clave
   const hayPalabras = cfg.respuestas.some((r) => r.activo) || cfg.personalizados.some((p) => p.activo && p.palabras.length)
@@ -1606,7 +1638,7 @@ if (!process.env.BOT_SIN_CONEXION) {
   Promise.resolve(sharp.listo).catch(() => {}).finally(arrancar)
   // flujos que arrancan solos (cada tantos minutos o a una hora): solo con el bot prendido en el panel
   iniciarReloj({
-    flujos: () => (config().general.activo ? config().flujos : []),
+    flujos: () => (config().general.activo && desarrolladorEncendido() ? config().flujos : []),
     herramientasPara: herramientasDeReloj,
     opciones: () => ({ memoria: memoriaFlujos, zona: config().general.zona || '' }),
   })

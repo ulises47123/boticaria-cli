@@ -18,6 +18,7 @@ import { COMANDOS, CATEGORIAS_GIF, FILTROS_CONTENIDO, MODULOS, NIVELES, PERMISOS
 import { createHash } from 'node:crypto'
 import * as Paquete from '../bot/paquete.js' // exportar e importar archivos .boticaria
 import { catalogo as catalogoFlujos } from '../bot/flujos-tipos.js' // modo desarrollador
+import * as Desarrollador from '../bot/desarrollador.js' // el interruptor (solo se enciende desde Termux) y las claves de IA
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BOT = process.env.BOTICARIA_BOT || path.join(RAIZ, 'bot', 'index.js') // la variable es solo para pruebas
@@ -961,7 +962,39 @@ function leerCuerpo(pedido, maximo = 65536) {
 // no pise lo que se esté cambiando en el panel. La prueba corre acá mismo con todo simulado (no hace
 // falta que el bot esté encendido): no manda nada a WhatsApp.
 
+// El modo desarrollador se enciende solo desde Termux (boticaria desarrollador on). Apagado, el panel
+// puede ver los flujos pero no guardarlos, probarlos ni tocar las claves de las IAs.
+function exigirDesarrollador() {
+  if (Desarrollador.estaEncendido(DATOS)) return
+  const aviso = new Aviso(403, 'apagado', 'El modo desarrollador está apagado. Encendelo en Termux con: boticaria desarrollador on')
+  aviso.extra = { codigo: 'apagado' }
+  throw aviso
+}
+
+async function leerFlujos() {
+  return { flujos: configuracion.flujos, desarrollador: Desarrollador.estaEncendido(DATOS) }
+}
+
+async function leerClavesIA() {
+  exigirDesarrollador()
+  return { claves: Desarrollador.estadoClaves(DATOS) }
+}
+
+async function guardarClaveIA(cuerpo) {
+  exigirDesarrollador()
+  const proveedor = typeof cuerpo?.proveedor === 'string' ? cuerpo.proveedor : ''
+  let claves
+  try {
+    claves = Desarrollador.guardarClave(DATOS, proveedor, typeof cuerpo?.clave === 'string' ? cuerpo.clave : '')
+  } catch (e) {
+    throw new Aviso(400, 'clave', e.message)
+  }
+  anotarActividad({ tipo: 'config', texto: `Modo desarrollador: ${claves[proveedor] ? 'se cargó' : 'se borró'} la clave de IA de ${proveedor}.` })
+  return { claves }
+}
+
 async function guardarFlujos({ flujos }) {
+  exigirDesarrollador()
   if (!Array.isArray(flujos)) throw new Aviso(400, 'datos', 'Faltan los flujos.')
   const guardada = guardarConfig({ ...configuracion, flujos, revision: configuracion.revision + 1 })
   const activos = guardada.flujos.filter((f) => f.activo).length
@@ -970,6 +1003,7 @@ async function guardarFlujos({ flujos }) {
 }
 
 async function probarFlujoPanel({ flujo, evento }) {
+  exigirDesarrollador()
   if (!flujo || typeof flujo !== 'object') throw new Aviso(400, 'datos', 'Falta el flujo a probar.')
   const e = evento && typeof evento === 'object' ? evento : {}
   const { probarFlujo } = await import('../bot/flujos.js')
@@ -982,7 +1016,8 @@ async function probarFlujoPanel({ flujo, evento }) {
       nivel: ['dueno', 'admin', 'todos'].includes(e.nivel) ? e.nivel : 'todos',
       medio: ['imagen', 'video', 'sticker', 'audio'].includes(e.medio) ? e.medio : '',
     },
-    { zona: configuracion.general.zona || '' },
+    // la prueba abre las bases solo para leer, no corre comandos ni baja archivos; las IAs sí contestan de verdad
+    { zona: configuracion.general.zona || '', dirDatos: DATOS, claveIA: async (proveedor) => Desarrollador.claveDe(DATOS, proveedor) },
   )
 }
 
@@ -1023,7 +1058,9 @@ const RUTAS = {
   'POST /importar': aplicarImportacion,
   // modo desarrollador
   'GET /flujos/tipos': async () => catalogoFlujos(),
-  'GET /flujos': async () => ({ flujos: configuracion.flujos }),
+  'GET /flujos': leerFlujos,
+  'GET /flujos/claves': leerClavesIA,
+  'PUT /flujos/claves': guardarClaveIA,
   'PUT /flujos': guardarFlujos,
   'POST /flujos/probar': probarFlujoPanel,
 }

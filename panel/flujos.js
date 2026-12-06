@@ -10,6 +10,7 @@
   const CLAVE_BORRADOR = 'boticaFlujosBorrador'
   const MSG_RED = 'No se pudo hablar con el bot. Revisá que el panel siga encendido en Termux.'
   const MSG_TOKEN = 'Abrí esta página con el link que muestra Termux: boticaria → Modo desarrollador.'
+  const MSG_APAGADO = 'El modo desarrollador está apagado. Se enciende solo desde Termux, para que nadie lo pueda prender desde el panel.'
   const ID_VALIDO = /^[A-Za-z0-9_-]{1,40}$/
   const ANCHO_NODO = 200
   const CABECERA = 30
@@ -154,9 +155,10 @@
   // ================= API =================
 
   class ErrorApi extends Error {
-    constructor(mensaje, estadoHttp) {
+    constructor(mensaje, estadoHttp, apagado = false) {
       super(mensaje)
       this.estado = estadoHttp
+      this.apagado = apagado // true cuando el guardián dice que el modo desarrollador está apagado
     }
   }
 
@@ -181,11 +183,15 @@
       datos = null
     }
     if (r.status === 401) throw new ErrorApi(MSG_TOKEN, 401)
+    if (r.status === 403 && datos && datos.codigo === 'apagado') {
+      throw new ErrorApi(datos.mensaje || MSG_APAGADO, 403, true)
+    }
     if (r.status >= 400) throw new ErrorApi((datos && datos.mensaje) || 'Algo salió mal.', r.status)
     return datos
   }
 
   function gestionarError(err) {
+    if (err.apagado) return mostrarApagado()
     if (err.estado === 401) return mostrarAviso(MSG_TOKEN)
     avisar(err.message || MSG_RED, 'error')
   }
@@ -211,19 +217,31 @@
     return token
   }
 
-  function mostrarAviso(texto) {
+  // Pantalla de aviso. Con apagado=true muestra el comando para encender el modo desarrollador.
+  // No toca el borrador local (localStorage): los cambios sin guardar siguen ahí al recargar.
+  function mostrarAviso(texto, apagado = false) {
+    cerrarDialogo()
     D.app.hidden = true
     D.cargando.hidden = true
     D.textoAviso.textContent = texto
+    D.bloqueApagado.hidden = !apagado
+    D.volverAviso.hidden = !apagado
+    D.reintentarAviso.textContent = apagado ? 'Ya lo encendí' : 'Reintentar'
     D.pantallaAviso.hidden = false
+  }
+
+  function mostrarApagado() {
+    mostrarAviso(MSG_APAGADO, true)
   }
 
   async function cargarTodo() {
     try {
       estado.tipos = await api('GET', '/flujos/tipos')
       const r = await api('GET', '/flujos')
+      if (r.desarrollador === false) return mostrarApagado()
       estado.flujos = Array.isArray(r.flujos) ? r.flujos : []
     } catch (err) {
+      if (err.apagado) return mostrarApagado()
       return mostrarAviso(err.estado === 401 ? MSG_TOKEN : err.message)
     }
     estado.guardadoSnap = JSON.stringify(estado.flujos)
@@ -1015,6 +1033,7 @@
     const def = tipoDe(nodo.tipo)
     D.tituloInspector.textContent = def.nombre
     cuerpo.append(el('p', 'ayuda', def.descripcion))
+    if (def.ayuda) cuerpo.append(el('p', 'ayuda', def.ayuda))
     const form = el('div', 'form-nodo')
     for (const campo of def.campos) form.append(crearCampo(f, nodo, campo))
     if (!def.campos.length) form.append(el('p', 'ayuda', 'Este nodo no tiene nada para configurar.'))
@@ -1430,6 +1449,7 @@
         mostrarResultadoPrueba(area, r)
         resaltarPasos(r.pasos || [])
       } catch (err) {
+        if (err.apagado) return mostrarApagado()
         if (err.estado === 401) return mostrarAviso(MSG_TOKEN)
         area.replaceChildren(el('p', 'error-prueba', err.message || MSG_RED))
       } finally {
@@ -1744,6 +1764,116 @@
         f.conectar(c, 'error', err)
       },
     },
+    {
+      nombre: 'Bajar videos',
+      descripcion: 'Con /bajar y un enlace, baja el video y lo manda al chat.',
+      armar(f) {
+        const t = f.nodo('disparador.comando', 0, 0, { nombre: 'bajar' })
+        const x = f.nodo('logica.extraer', 260, 0, { texto: '{args}', buscar: 'enlace' })
+        const re = f.nodo('accion.reaccionar', 520, -70, { emoji: '⏳' })
+        const d = f.nodo('avanzado.descargar', 780, -70, { enlace: '{args}', entregar: 'video', calidad: 'media' })
+        const ok = f.nodo('accion.responder', 1040, -70, { texto: '{descarga.titulo}' })
+        const err = f.nodo('accion.responder', 1040, 70, { texto: 'No pude bajarlo: {error}' })
+        const no = f.nodo('accion.responder', 520, 210, { texto: 'Mandame /bajar y el enlace del video.' })
+        f.conectar(t, 'siguiente', x)
+        f.conectar(x, 'si', re)
+        f.conectar(re, 'siguiente', d)
+        f.conectar(d, 'ok', ok)
+        f.conectar(d, 'error', err)
+        f.conectar(x, 'no', no)
+      },
+    },
+    {
+      nombre: 'Música por #etiqueta',
+      descripcion: 'Si un mensaje tiene una #etiqueta, busca el audio en YouTube y lo manda.',
+      armar(f) {
+        const t = f.nodo('disparador.mensaje', 0, 0)
+        const x = f.nodo('logica.extraer', 260, 0, { texto: '{texto}', buscar: 'etiqueta' })
+        const d = f.nodo('avanzado.descargar', 520, -70, { enlace: '{texto}', entregar: 'audio', buscar: true })
+        const err = f.nodo('accion.responder', 780, -70, { texto: 'No encontré: {error}' })
+        f.conectar(t, 'siguiente', x)
+        f.conectar(x, 'si', d)
+        f.conectar(d, 'error', err)
+      },
+    },
+    {
+      nombre: 'Cerrar el grupo de noche',
+      descripcion: 'Poné el id del grupo (…@g.us) en el chat de los disparadores y en el campo Grupo.',
+      armar(f) {
+        const t1 = f.nodo('disparador.horario', 0, -70, { hora: '23:00', dias: 'todos', chat: '' })
+        const cerrar = f.nodo('avanzado.grupo', 260, -70, { accion: 'cerrar', grupo: '' })
+        const t2 = f.nodo('disparador.horario', 0, 140, { hora: '08:00', dias: 'todos', chat: '' })
+        const abrir = f.nodo('avanzado.grupo', 260, 140, { accion: 'abrir', grupo: '' })
+        f.conectar(t1, 'siguiente', cerrar)
+        f.conectar(t2, 'siguiente', abrir)
+      },
+    },
+    {
+      nombre: 'Charla con Gemini',
+      descripcion: 'Con /ia y una pregunta, se la hace a Gemini y responde con lo que contesta.',
+      armar(f) {
+        const t = f.nodo('disparador.comando', 0, 0, { nombre: 'ia' })
+        const ia = f.nodo('avanzado.ia', 260, 0, { proveedor: 'gemini', pregunta: '{args}', memoria: true })
+        const ok = f.nodo('accion.responder', 520, -70, { texto: '{respuesta}' })
+        const err = f.nodo('accion.responder', 520, 70, { texto: 'No pude preguntarle: {error}' })
+        f.conectar(t, 'siguiente', ia)
+        f.conectar(ia, 'ok', ok)
+        f.conectar(ia, 'error', err)
+      },
+    },
+    {
+      nombre: 'Notas en una base',
+      descripcion: 'Con /nota guarda el texto en una base del celu. Sin texto, muestra las últimas notas del chat.',
+      armar(f) {
+        const t = f.nodo('disparador.comando', 0, 0, { nombre: 'nota' })
+        const q = f.nodo('condicion.texto', 260, 0, { valor: '{args}', operador: 'vacio' })
+        const crear = f.nodo('avanzado.sql', 520, -70, {
+          base: 'notas',
+          consulta: 'CREATE TABLE IF NOT EXISTS notas (id INTEGER PRIMARY KEY, chat TEXT, autor TEXT, texto TEXT, fecha TEXT DEFAULT CURRENT_TIMESTAMP)',
+          parametros: '',
+        })
+        const guardar = f.nodo('avanzado.sql', 780, -70, {
+          base: 'notas',
+          consulta: 'INSERT INTO notas (chat, autor, texto) VALUES (?, ?, ?)',
+          parametros: '{chat}\n{autor}\n{args}',
+        })
+        const anotado = f.nodo('accion.responder', 1040, -70, { texto: 'Anotado ✓' })
+        const leer = f.nodo('avanzado.sql', 520, 140, {
+          base: 'notas',
+          consulta: 'SELECT texto, fecha FROM notas WHERE chat = ? ORDER BY id DESC LIMIT 5',
+          parametros: '{chat}',
+        })
+        const armarLista = f.nodo('logica.codigo', 780, 140, {
+          codigo: `const filas = Array.isArray(vars.filas) ? vars.filas : []
+return { lista: filas.map((f) => '• ' + f.texto).join('\\n') || 'No hay notas todavía.' }`,
+        })
+        const mostrar = f.nodo('accion.responder', 1040, 140, { texto: '{lista}' })
+        const falla = f.nodo('accion.responder', 780, 280, { texto: 'Falló la base: {error}' })
+        f.conectar(t, 'siguiente', q)
+        f.conectar(q, 'no', crear)
+        f.conectar(crear, 'ok', guardar)
+        f.conectar(guardar, 'ok', anotado)
+        f.conectar(q, 'si', leer)
+        f.conectar(leer, 'ok', armarLista)
+        f.conectar(armarLista, 'ok', mostrar)
+        f.conectar(crear, 'error', falla)
+        f.conectar(guardar, 'error', falla)
+        f.conectar(leer, 'error', falla)
+      },
+    },
+    {
+      nombre: 'Aviso en el celu',
+      descripcion: 'Con /avisame, muestra una notificación en el celu (necesita termux-api).',
+      armar(f) {
+        const t = f.nodo('disparador.comando', 0, 0, { nombre: 'avisame' })
+        const tx = f.nodo('avanzado.termux', 260, 0, { comando: 'termux-notification --title "La boticaria" --content "$1"', argumentos: '{autor}: {args}' })
+        const ok = f.nodo('accion.responder', 520, -70, { texto: 'Listo, te avisé en el celu.' })
+        const err = f.nodo('accion.responder', 520, 70, { texto: 'No pude: {error}. ¿Instalaste termux-api?' })
+        f.conectar(t, 'siguiente', tx)
+        f.conectar(tx, 'ok', ok)
+        f.conectar(tx, 'error', err)
+      },
+    },
   ]
 
   // Arma los ejemplos como flujos listos (sin ids de flujo repetidos entre sí). Función pura.
@@ -1938,6 +2068,123 @@
     abrirDialogo('Ayuda', cuerpo)
   }
 
+  // ================= claves de IA =================
+
+  // Las claves nunca se muestran, ni se guardan en estado ni en localStorage: el input las tiene
+  // solo hasta que se envían, y se vacía apenas se leen.
+  function abrirClaves() {
+    const cuerpo = el('div', 'lista-dialogo')
+    cuerpo.append(
+      el(
+        'p',
+        'ayuda claves-intro',
+        'Las claves quedan en el celu, aparte de los flujos: no se exportan ni van en las copias. También se cargan en Termux con: boticaria desarrollador claves',
+      ),
+    )
+    const lista = el('div', 'lista-dialogo')
+    cuerpo.append(lista)
+    abrirDialogo('Claves de IA', cuerpo)
+    cargarClaves(lista)
+  }
+
+  async function cargarClaves(lista) {
+    lista.replaceChildren(el('p', 'ayuda', 'Cargando…'))
+    let r
+    try {
+      r = await api('GET', '/flujos/claves')
+    } catch (err) {
+      if (err.apagado || err.estado === 401) return gestionarError(err)
+      return lista.replaceChildren(el('p', 'error-prueba', err.message || MSG_RED))
+    }
+    const claves = r && r.claves && typeof r.claves === 'object' ? r.claves : {}
+    const proveedores = estado.tipos.proveedores || {}
+    const filas = Object.entries(proveedores).map(([id, p]) => filaClave(id, p, claves))
+    lista.replaceChildren(...(filas.length ? filas : [el('p', 'ayuda', 'No hay proveedores de IA.')]))
+  }
+
+  // Una fila por proveedor: nombre, estado, dónde conseguir la clave, modelo recomendado y el campo para cargarla.
+  function filaClave(id, p, claves) {
+    const nombre = p.nombre || id
+    const cargada = !!claves[id]
+    const fila = el('div', 'clave-fila')
+    const cab = el('div', 'clave-cab')
+    let textoEstado = 'sin cargar'
+    if (!p.clave) textoEstado = 'No necesita clave'
+    else if (cargada) textoEstado = 'cargada ✓'
+    cab.append(el('strong', '', nombre), el('span', 'clave-estado' + (cargada ? ' cargada' : ''), textoEstado))
+    fila.append(cab)
+    if (p.donde) {
+      const sinEsquema = String(p.donde).replace(/^https?:\/\//, '')
+      const enlace = el('a', '', sinEsquema)
+      enlace.href = 'https://' + sinEsquema
+      enlace.target = '_blank'
+      enlace.rel = 'noopener noreferrer'
+      const linea = el('p', 'ayuda', 'Conseguila en ')
+      linea.append(enlace)
+      fila.append(linea)
+    }
+    if (p.modelo) fila.append(el('p', 'ayuda', 'Modelo recomendado: ' + p.modelo))
+    if (p.clave) fila.append(formularioClave(id, nombre, cargada, fila))
+    return fila
+  }
+
+  function formularioClave(id, nombre, cargada, fila) {
+    const form = el('div', 'clave-form')
+    const input = el('input')
+    input.type = 'password'
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    input.setAttribute('autocapitalize', 'off')
+    input.placeholder = cargada ? 'Nueva clave (reemplaza la actual)' : 'Pegá la clave'
+    input.setAttribute('aria-label', 'Clave de ' + nombre)
+    const guardar = el('button', 'btn btn-primario', 'Guardar')
+    guardar.type = 'button'
+    form.append(input, guardar)
+    const botones = [guardar]
+    let borrar = null
+    if (cargada) {
+      borrar = el('button', 'btn btn-peligro', 'Borrar')
+      borrar.type = 'button'
+      form.append(borrar)
+      botones.push(borrar)
+    }
+    guardar.addEventListener('click', () => {
+      const valor = input.value.trim()
+      input.value = ''
+      if (!valor) return avisar('Escribí la clave primero (o tocá Borrar).', 'error')
+      enviarClave(id, valor, fila, botones)
+    })
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        guardar.click()
+      }
+    })
+    if (borrar) {
+      borrar.addEventListener('click', () => {
+        input.value = ''
+        if (!window.confirm(`¿Borrar la clave de ${nombre}?`)) return
+        enviarClave(id, '', fila, botones)
+      })
+    }
+    return form
+  }
+
+  // Guarda (clave con texto) o borra (clave '') y redibuja solo esa fila con la respuesta del guardián.
+  async function enviarClave(id, clave, fila, botones) {
+    botones.forEach((b) => (b.disabled = true))
+    try {
+      const r = await api('PUT', '/flujos/claves', { proveedor: id, clave })
+      const claves = r && r.claves && typeof r.claves === 'object' ? r.claves : {}
+      const p = (estado.tipos.proveedores || {})[id] || {}
+      fila.replaceWith(filaClave(id, p, claves))
+      avisar(clave ? 'Clave guardada.' : 'Clave borrada.')
+    } catch (err) {
+      botones.forEach((b) => (b.disabled = false))
+      gestionarError(err)
+    }
+  }
+
   // ================= acciones de la barra y eventos =================
 
   const ACCIONES = {
@@ -1951,6 +2198,7 @@
     exportar: () => abrirExportar(),
     importar: () => D.archivoImportar.click(),
     ejemplos: () => abrirEjemplos(),
+    claves: () => abrirClaves(),
     ayuda: () => abrirAyuda(),
     ajustes: () => {
       seleccionar(null)
@@ -2092,6 +2340,8 @@
     D.pantallaAviso = id('pantallaAviso')
     D.textoAviso = id('textoAviso')
     D.reintentarAviso = id('reintentarAviso')
+    D.bloqueApagado = id('bloqueApagado')
+    D.volverAviso = id('volverAviso')
     D.toasts = id('toasts')
     D.capas = id('capas')
     D.selFlujo = id('selFlujo')

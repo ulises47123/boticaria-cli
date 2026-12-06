@@ -565,6 +565,44 @@ input:focus-visible + .pista { outline: 2px solid var(--cian); outline-offset: 2
 .aviso-prueba { color: var(--ambar); margin: 8px 0; }
 .error-prueba { color: var(--rojo); margin: 8px 0; }
 
+/* ---------- claves de IA ---------- */
+.claves-intro { margin-bottom: 4px; }
+.clave-fila {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--borde);
+  background: var(--tarjeta-alta);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.clave-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.clave-cab strong { font-size: 15px; }
+.clave-estado { font-size: 13px; color: var(--gris); }
+.clave-estado.cargada { color: var(--verde); }
+.clave-fila .ayuda a { color: var(--cian); word-break: break-all; }
+.clave-form { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.clave-form input { flex: 1 1 160px; min-width: 0; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--borde); background: var(--tarjeta); }
+.clave-form input:focus-visible { outline: 2px solid var(--cian); outline-offset: 2px; }
+
+/* ---------- modo desarrollador apagado ---------- */
+.bloque-apagado { margin: 0 0 12px; }
+.bloque-apagado p { margin: 8px 0 0; }
+.bloque-comando {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--borde);
+  background: var(--fondo);
+  color: var(--verde);
+  font-family: var(--letra-mono);
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+.volver-aviso { display: inline-block; margin-top: 12px; }
+
 /* ---------- menú de ⋯ (celular) ---------- */
 .menu-mas { position: relative; }
 .menu {

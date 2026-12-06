@@ -376,9 +376,10 @@ copiar_si_falta() {
 paso_extras() {
   [ "$TERMUX" = 1 ] || return 0
   titulo "5 de 5: extras para la terminal"
-  echo "nano, fzf, ranger, mpv, ytfzf, figlet y chafa..."
-  # less: el visor de las ayudas; jq y chafa los usa ytfzf
-  if ! pkg install -y $OPCIONES nano fzf ranger mpv ytfzf figlet chafa jq less </dev/null; then
+  echo "nano, fzf, ranger, mpv, ytfzf, figlet, chafa, yt-dlp y termux-api..."
+  # less: el visor de las ayudas; jq y chafa los usa ytfzf; yt-dlp baja videos para los flujos;
+  # termux-api trae los comandos termux-* (ej. termux-notification). La app Termux:API se instala aparte (F-Droid).
+  if ! pkg install -y $OPCIONES nano fzf ranger mpv ytfzf figlet chafa jq less yt-dlp termux-api </dev/null; then
     aviso "no se pudo instalar alguno de los extras. Probá después con: instalar"
   fi
   local x="$DESTINO/extras"

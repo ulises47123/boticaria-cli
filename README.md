@@ -75,7 +75,7 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | `boticaria panel --red` | Abre el panel web y lo deja accesible desde la PC, en la misma Wi-Fi |
 | `boticaria registro` | Muestra el registro del bot |
 | `boticaria actualizar` | Actualiza el bot |
-| `boticaria desarrollador` | Abre el editor de flujos (modo desarrollador) |
+| `boticaria desarrollador on \| off \| estado \| claves \| abrir` | Enciende o apaga el modo desarrollador, dice cómo está, carga las claves de las IAs o abre el editor de flujos |
 | `boticaria ayuda` | Muestra la ayuda de todos los comandos |
 
 ---
@@ -85,12 +85,20 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 Para usuarios avanzados: un editor visual, al estilo de **n8n**, que se abre en el navegador
 (`boticaria` → **Modo desarrollador**). Se arman automatizaciones uniendo bloques con líneas:
 
+> **Viene apagado.** Se enciende con `boticaria desarrollador on` (o desde el menú → **Modo desarrollador**),
+> se apaga con `boticaria desarrollador off`, y `boticaria desarrollador estado` y `boticaria desarrollador claves`
+> muestran el estado y cargan las claves de las IAs. Solo se enciende desde Termux para que nadie pueda prenderlo
+> desde el panel web: con el modo encendido, los flujos pueden correr comandos en el celu y bajar archivos.
+>
+> **Ojo:** cualquiera que tenga el enlace del panel podría programar flujos con el modo encendido. No lo compartas.
+
 | Bloques | Ejemplos |
 |---|---|
 | **Disparadores** (cuándo arranca) | un comando propio (`/hola`), una palabra clave, cualquier mensaje, una foto o video que llega, cada tantos minutos, todos los días a una hora |
 | **Condiciones** (sí / no) | el texto contiene algo o coincide con una expresión, comparar números, si es un grupo, quién escribió, entre qué horas, probabilidad |
-| **Lógica** | guardar variables (solo esa vez, por chat, por persona o para todos), contadores, esperar, camino al azar, **código JavaScript** |
+| **Lógica** | guardar variables (solo esa vez, por chat, por persona o para todos), contadores, esperar, camino al azar, **código JavaScript**, sacar datos del texto (enlaces, #etiquetas, @menciones, números, correos) |
 | **Acciones** | responder, enviar a otro chat, reaccionar, usar cualquier comando del bot (`/s`, `/yt`...), preguntarle a Mica, **pedidos a internet** (APIs con JSON), anotar en el historial |
+| **Avanzado** (IAs, bases, archivos, grupo, Termux) | **Preguntar a una IA** (Gemini, Grok, NVIDIA, OpenRouter, Groq, DeepSeek, OpenAI, Mistral, Ollama u otra compatible con OpenAI), **Base de datos SQLite** (con `?` para los valores), **Bajar video o página** (yt-dlp: video, audio, texto o .txt; busca en YouTube si no hay enlace), **Mandar archivo o imagen**, **Administrar el grupo** (cerrar/abrir, nombre, descripción, sacar, admin), **Comando de Termux** (`$1`, `$BOTI_TEXTO`...) |
 
 En los textos se usan variables entre llaves: `{autor}`, `{args}`, `{texto}`, `{respuesta}`, `{resultado.campo}`...
 
@@ -99,11 +107,20 @@ En los textos se usan variables entre llaves: `{autor}`, `{args}`, `{texto}`, `{
 - **Exportar / Importar**: cada flujo (o todos juntos) se guarda como un archivo `.json` para
   compartirlo o tener copias. Los flujos también viajan en la copia completa (`.boticaria` con todo) del panel.
 - **Ejemplos**: trae flujos armados para arrancar (saludo con contador, pregunta a la IA, frase del día,
-  contar palabras con código).
+  contar palabras con código, bajar videos, música por #etiqueta, cerrar el grupo de noche, charla con Gemini,
+  notas en una base, aviso en el celu).
+  > «Aviso en el celu» necesita la app Termux:API (F-Droid) además del paquete `termux-api`.
 - Al guardar, el bot los usa al instante, sin reiniciar. Un flujo con un comando propio le gana a un
   comando del bot que se llame igual.
 
 Es más cómodo en la PC: elegí **También desde la PC (misma Wi-Fi)** al abrir el panel.
+
+### Claves de IA
+
+Las IAs (Gemini, Grok, NVIDIA, OpenRouter...) necesitan una clave. Se cargan en el editor (**Claves de IA**)
+o con `boticaria desarrollador claves`. Quedan en el celu, en `claves-ia.json`, aparte de la configuración:
+no se exportan con los flujos ni con las copias de seguridad, y nunca vuelven al panel (solo se ve si cada una
+está cargada o no). Ollama no necesita clave.
 
 ## Extras para la terminal
 

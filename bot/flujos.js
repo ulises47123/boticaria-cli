@@ -6,7 +6,8 @@
 // No importa nada de WhatsApp: los efectos (responder, enviar, reaccionar, Mica...) llegan por «herramientas».
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { datosDeNodo, normalizarFlujo, nombreDeVariable, TIPOS_NODO } from './flujos-tipos.js'
+import { datosDeNodo, normalizarFlujo, nombreDeVariable, PROVEEDORES_IA, TIPOS_NODO } from './flujos-tipos.js'
+import * as Avanzado from './flujos-avanzado.js'
 
 const MAX_CORRIDAS_POR_CHAT = 5
 const TIMEOUT_HTTP_MS = 15000
@@ -112,7 +113,17 @@ export function variablesBase(evento, { ahora = new Date(), zona = '' } = {}) {
     fecha: t.fecha,
     dia: t.dia,
     azar: 1 + Math.floor(Math.random() * 100),
+    mencion: primeraMencion(e),
   }
+}
+
+/** El primer número mencionado: lo que mandó WhatsApp (menciones) o, si no, un @número del texto. */
+function primeraMencion(e) {
+  const lista = Array.isArray(e.menciones) ? e.menciones : []
+  const primera = lista.map((m) => String(m).split('@')[0].replace(/D/g, '')).find((m) => m.length >= 6)
+  if (primera) return primera
+  const enTexto = String(e.texto ?? '').match(/@(d{6,15})/)
+  return enTexto ? enTexto[1] : ''
 }
 
 // ---------- disparadores ----------
@@ -602,8 +613,184 @@ async function ejecutarNodo(nodo, ctx) {
       return { salida: 'siguiente', nota: `Anotado: ${texto}` }
     }
 
+    // ---------- avanzado ----------
+
+    case 'logica.extraer': {
+      const r = ctx.avanzado.extraerDatos(rellenar(d.texto, vars))
+      for (const [clave, valor] of Object.entries(r)) fijar(vars, clave, valor)
+      const hallado = { enlace: r.enlace, etiqueta: r.etiqueta, mencion: r.mencion, numero: r.numero_hallado, email: r.email }
+      const cumple = d.buscar === 'algo' ? Object.values(hallado).some(Boolean) : Boolean(hallado[d.buscar])
+      const encontrados = Object.entries(hallado).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`)
+      return { salida: cumple ? 'si' : 'no', nota: encontrados.length ? `Encontró ${encontrados.join(', ')}` : 'No encontró nada' }
+    }
+
+    case 'avanzado.ia': {
+      const proveedor = PROVEEDORES_IA[d.proveedor]
+      const nombre = nombreDeVariable(d.variable, 'respuesta')
+      const pregunta = rellenar(d.pregunta, vars).trim()
+      if (!pregunta) throw new Error('La pregunta está vacía.')
+      const claveCharla = `ia_${nodo.id}`
+      let historial = []
+      if (d.memoria) {
+        try {
+          historial = JSON.parse(ctx.memoria.obtener(ctx.chatKey, claveCharla) || '[]')
+        } catch {
+          historial = []
+        }
+        if (!Array.isArray(historial)) historial = []
+      }
+      const clave = proveedor.clave ? String((await h.claveIA?.(d.proveedor)) || '') : ''
+      const r = await ctx.avanzado.preguntarIA({
+        proveedor: d.proveedor,
+        modelo: rellenar(d.modelo, vars).trim(),
+        url: rellenar(d.url, vars).trim(),
+        clave,
+        sistema: rellenar(d.sistema, vars),
+        mensajes: [...historial, { role: 'user', content: pregunta }],
+        fetchImpl: ctx.fetchImpl,
+      })
+      fijar(vars, nombre, r.texto)
+      if (d.memoria) ctx.memoria.poner(ctx.chatKey, claveCharla, charlaQueEntra([...historial, { role: 'user', content: pregunta }, { role: 'assistant', content: r.texto }]))
+      return { salida: 'ok', nota: `${proveedor.nombre} (${r.modelo}) contestó: ${r.texto}` }
+    }
+
+    case 'avanzado.sql': {
+      const nombre = nombreDeVariable(d.variable, 'filas')
+      const r = await ctx.avanzado.consultarSQL({
+        dir: ctx.dirDatos,
+        base: d.base.trim(),
+        consulta: d.consulta,
+        parametros: lineasConVariables(d.parametros, vars),
+        soloLectura: ctx.prueba,
+      })
+      fijar(vars, nombre, r.filas)
+      fijar(vars, `${nombre}_cantidad`, r.cantidad)
+      fijar(vars, `${nombre}_primera`, r.filas[0] ?? {})
+      fijar(vars, `${nombre}_cambios`, r.cambios)
+      fijar(vars, `${nombre}_id`, r.id ?? '')
+      const resumen = r.cantidad ? `${r.cantidad} fila${r.cantidad === 1 ? '' : 's'}${r.cortado ? ' (cortado en 500)' : ''}` : `${r.cambios} cambio${r.cambios === 1 ? '' : 's'}`
+      return { salida: 'ok', nota: r.aviso || resumen }
+    }
+
+    case 'avanzado.descargar': {
+      const nombre = nombreDeVariable(d.variable, 'descarga')
+      const r = await enFila(colaDescargas, () =>
+        ctx.avanzado.descargarEnlace({
+          dir: ctx.dirDatos,
+          texto: rellenar(d.enlace, vars),
+          entregar: d.entregar,
+          calidad: d.calidad,
+          buscar: d.buscar,
+          maxMB: d.maxMB,
+          soloDatos: ctx.prueba,
+          fetchImpl: ctx.fetchImpl,
+        }),
+      )
+      fijar(vars, nombre, r.datos)
+      try {
+        if (r.texto) await h.responder(r.texto, { citar: true })
+        for (const archivo of r.archivos) await h.enviarArchivo(archivo, { citar: true })
+      } finally {
+        ctx.avanzado.borrarArchivos(r.archivos)
+      }
+      const que = r.archivos.length ? `mandó ${r.archivos.map((a) => a.tipo).join(' y ')}` : ctx.prueba ? 'en la prueba no se baja' : 'sin archivos'
+      return { salida: 'ok', nota: `${r.datos.titulo || r.datos.url} — ${que}${r.datos.aviso ? ` (${r.datos.aviso})` : ''}` }
+    }
+
+    case 'avanzado.archivo': {
+      const url = rellenar(d.origen, vars).trim()
+      if (!url) throw new Error('Falta la dirección del archivo.')
+      const leyenda = rellenar(d.leyenda, vars).trim()
+      if (ctx.prueba) {
+        await h.enviarArchivo({ ruta: '', tipo: d.tipo, nombre: url, mimetype: '' }, { leyenda })
+        return { salida: 'ok', nota: `Mandaría ${url} (en la prueba no se baja)` }
+      }
+      const archivo = await enFila(colaDescargas, () => ctx.avanzado.bajarArchivo({ dir: ctx.dirDatos, url, tipo: d.tipo, maxMB: 50, fetchImpl: ctx.fetchImpl }))
+      try {
+        await h.enviarArchivo(archivo, { leyenda })
+      } finally {
+        ctx.avanzado.borrarArchivos([archivo])
+      }
+      return { salida: 'ok', nota: `Mandó ${archivo.tipo}: ${archivo.nombre}` }
+    }
+
+    case 'avanzado.grupo': {
+      const escrito = rellenar(d.grupo, vars).trim()
+      const jid = escrito || (ctx.evento.esGrupo ? String(ctx.evento.chat || '') : '')
+      if (!/^[\w.-]+@g\.us$/.test(jid)) throw new Error(escrito ? 'El grupo tiene que ser un id que termina en @g.us.' : 'Esto no pasó en un grupo: poné el id del grupo (…@g.us).')
+      let valor = rellenar(d.valor, vars).trim()
+      if (d.accion === 'nombre' || d.accion === 'descripcion') {
+        if (d.accion === 'nombre' && !valor) throw new Error('Falta el nombre nuevo del grupo.')
+        valor = d.accion === 'nombre' ? valor.slice(0, 100) : valor.slice(0, 2000)
+      } else if (d.accion === 'sacar' || d.accion === 'admin' || d.accion === 'quitarAdmin') {
+        const persona = jidDeChat(valor.replace(/^@/, ''))
+        if (!persona || persona.endsWith('@g.us')) throw new Error('Falta a quién: un número o {mencion}.')
+        valor = persona
+      } else {
+        valor = ''
+      }
+      await h.grupo(jid, d.accion, valor)
+      const nombres = TIPOS_NODO['avanzado.grupo'].campos[0].opciones
+      return { salida: 'ok', nota: `${nombres[d.accion]}${valor ? `: ${valor}` : ''}` }
+    }
+
+    case 'avanzado.termux': {
+      const nombre = nombreDeVariable(d.variable, 'salida')
+      if (ctx.prueba) {
+        fijar(vars, nombre, '(en la prueba no se corre)')
+        fijar(vars, `${nombre}_codigo`, 0)
+        return { salida: 'ok', nota: 'En la prueba no se corre el comando' }
+      }
+      const entorno = {}
+      for (const v of ['texto', 'args', 'comando', 'autor', 'numero', 'chat', 'grupo', 'mencion']) entorno[`BOTI_${v.toUpperCase()}`] = String(vars[v] ?? '')
+      const r = await ctx.avanzado.correrTermux({ comando: d.comando, argumentos: lineasConVariables(d.argumentos, vars), entorno, segundos: d.segundos })
+      fijar(vars, nombre, r.salida)
+      fijar(vars, `${nombre}_codigo`, r.codigo)
+      if (r.codigo !== 0) {
+        const ultima = r.salida.split('\n').pop() || ''
+        const msg = `El comando terminó con error (${r.codigo})${ultima ? `: ${recortar(ultima, 200)}` : ''}`
+        fijar(vars, 'error', msg)
+        return { salida: 'error', nota: msg }
+      }
+      return { salida: 'ok', nota: r.salida ? `Imprimió: ${r.salida}` : 'Comando terminado' }
+    }
+
     default:
       throw new Error(`Este tipo de nodo no se conoce: ${nodo.tipo}`)
+  }
+}
+
+/** Un valor por renglón (con variables). Los renglones vacíos del final no cuentan. */
+function lineasConVariables(plantilla, vars) {
+  const lineas = String(plantilla ?? '').split(/\r?\n/)
+  while (lineas.length && !lineas[lineas.length - 1].trim()) lineas.pop()
+  return lineas.map((l) => rellenar(l, vars))
+}
+
+/** La charla con la IA, recortada para que entre en la memoria (se van los mensajes más viejos). */
+function charlaQueEntra(mensajes) {
+  let lista = mensajes.map((m) => ({ role: m.role, content: recortar(m.content, 500) }))
+  let texto = JSON.stringify(lista)
+  while (texto.length > MAX_TEXTO_MEMORIA - 50 && lista.length > 2) {
+    lista = lista.slice(2)
+    texto = JSON.stringify(lista)
+  }
+  return texto.length > MAX_TEXTO_MEMORIA - 50 ? '[]' : texto
+}
+
+// Las descargas pesan: como mucho dos a la vez en todo el bot, el resto espera su turno.
+const colaDescargas = { activas: 0, max: 2, esperando: [] }
+
+async function enFila(cola, tarea) {
+  if (cola.activas >= cola.max) await new Promise((seguir) => cola.esperando.push(seguir))
+  else cola.activas++
+  try {
+    return await tarea()
+  } finally {
+    // el lugar pasa directo al que espera (así nadie se cuela en el medio)
+    const siguiente = cola.esperando.shift()
+    if (siguiente) siguiente()
+    else cola.activas--
   }
 }
 
@@ -700,6 +887,10 @@ export async function correrDesde(flujo, nodoInicio, evento, herramientas, opcio
     azar: opciones.azar || Math.random,
     esperar: opciones.esperar || ((ms) => new Promise((resolver) => setTimeout(resolver, ms))),
     fetchImpl: opciones.fetchImpl || globalThis.fetch,
+    // bloques avanzados: se pueden reemplazar en las pruebas; dirDatos es donde quedan bases y descargas
+    avanzado: { ...Avanzado, ...(opciones.avanzado || {}) },
+    dirDatos: opciones.dirDatos || '.',
+    prueba: opciones.prueba === true,
     maxPasos: opciones.maxPasos ?? 200,
     maxMs: opciones.maxMs ?? 600000,
     inicio: Date.now(),
@@ -780,6 +971,9 @@ export async function probarFlujo(flujo, evento = {}, opciones = {}) {
       return opciones.respuestaMica || '(acá iría la respuesta de Mica)'
     },
     anotar: async (texto) => { salidas.push({ tipo: 'registro', texto }) },
+    enviarArchivo: async (archivo, extra = {}) => { salidas.push({ tipo: 'archivo', texto: `${archivo.tipo}: ${archivo.nombre}${extra.leyenda ? ` — ${extra.leyenda}` : ''}` }) },
+    grupo: async (jid, accion, valor) => { salidas.push({ tipo: 'grupo', texto: `${accion}${valor ? `: ${valor}` : ''} (${jid})` }) },
+    claveIA: opciones.claveIA || (async () => ''),
   }
 
   const r = await correrDesde(f, inicio, ev, herramientas, {
@@ -787,6 +981,9 @@ export async function probarFlujo(flujo, evento = {}, opciones = {}) {
     esperar: async () => {},
     fetchImpl: opciones.fetchImpl,
     maxMs: 60000,
+    prueba: true,
+    dirDatos: opciones.dirDatos,
+    avanzado: opciones.avanzado,
   })
 
   const porId = new Map(f.nodos.map((n) => [n.id, n]))

@@ -223,3 +223,42 @@ export function gifDeExpulsion() {
   if (!archivos.length) return null
   return join(CARPETA_KILL, archivos[Math.floor(Math.random() * archivos.length)])
 }
+
+/** Las personas mencionadas en un mensaje (jids, como los manda WhatsApp). Lo usan los flujos. */
+export function mencionesDe(contenido) {
+  const lista = contextoDe(contenido).mentionedJid
+  return Array.isArray(lista) ? lista.filter((j) => typeof j === 'string').slice(0, 20) : []
+}
+
+const SIN_PERMISO = /not-authorized|forbidden|403|admin/i
+
+/**
+ * Lo que hace el bloque «Administrar el grupo» de los flujos.
+ * accion: cerrar | abrir | nombre | descripcion | sacar | admin | quitarAdmin. Tira Error con un mensaje claro.
+ */
+export async function administrarGrupo(sock, chat, accion, valor = '') {
+  const participantes = await leerParticipantes(sock, chat)
+  if (!participantes) throw new Error('No pude leer el grupo (¿el bot está en ese grupo?).')
+  if (!esAdmin(buscarBot(sock, participantes))) throw new Error('El bot tiene que ser admin del grupo.')
+  try {
+    if (accion === 'cerrar' || accion === 'abrir') return void (await sock.groupSettingUpdate(chat, accion === 'cerrar' ? 'announcement' : 'not_announcement'))
+    if (accion === 'nombre') return void (await sock.groupUpdateSubject(chat, valor))
+    if (accion === 'descripcion') return void (await sock.groupUpdateDescription(chat, valor))
+  } catch (error) {
+    throw new Error(SIN_PERMISO.test(error?.message || '') ? 'WhatsApp no dejó: el bot tiene que ser admin del grupo.' : `WhatsApp no dejó: ${error?.message || error}`)
+  }
+  const cambio = { sacar: 'remove', admin: 'promote', quitarAdmin: 'demote' }[accion]
+  if (!cambio) throw new Error('Esa acción no se conoce.')
+  const objetivo = buscarParticipante(valor, participantes)
+  if (!objetivo) throw new Error(`${parteUsuario(valor)} no está en el grupo.`)
+  if (mismoUsuario(objetivo.id, buscarBot(sock, participantes).id, participantes)) throw new Error('El bot no se puede cambiar a sí mismo.')
+  if (accion === 'sacar' && objetivo.admin === 'superadmin') throw new Error('No se puede sacar a quien creó el grupo.')
+  let res
+  try {
+    res = await sock.groupParticipantsUpdate(chat, [objetivo.id], cambio)
+  } catch (error) {
+    throw new Error(`WhatsApp no dejó: ${error?.message || error}`)
+  }
+  const estado = String(res?.[0]?.status ?? '')
+  if (estado !== '200') throw new Error(`WhatsApp no dejó (código ${estado || 'sin respuesta'}).`)
+}

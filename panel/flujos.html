@@ -15,7 +15,12 @@
   <div class="aviso-caja">
     <h1>Modo desarrollador</h1>
     <p id="textoAviso"></p>
+    <div id="bloqueApagado" class="bloque-apagado" hidden>
+      <pre class="bloque-comando"><code>boticaria desarrollador on</code></pre>
+      <p class="ayuda">Después tocá «Ya lo encendí».</p>
+    </div>
     <button id="reintentarAviso" class="btn btn-primario" type="button">Reintentar</button>
+    <a id="volverAviso" class="volver volver-aviso" href="/" hidden>← Volver al panel</a>
   </div>
 </div>
 
@@ -41,6 +46,7 @@
     <button class="btn secundario" type="button" data-accion="exportar" title="Exportar">Exportar</button>
     <button class="btn secundario" type="button" data-accion="importar" title="Importar un archivo">Importar</button>
     <button class="btn secundario" type="button" data-accion="ejemplos" title="Ejemplos listos para usar">Ejemplos</button>
+    <button class="btn secundario" type="button" data-accion="claves" title="Claves de las IA">Claves de IA</button>
     <button class="btn secundario" type="button" data-accion="ayuda" title="Ayuda">Ayuda</button>
     <div class="menu-mas solo-angosto">
       <button id="btnMas" class="btn btn-icono" type="button" aria-label="Más opciones" aria-haspopup="true" title="Más">⋯</button>
@@ -52,6 +58,7 @@
         <button class="menu-item" type="button" role="menuitem" data-accion="exportar">Exportar</button>
         <button class="menu-item" type="button" role="menuitem" data-accion="importar">Importar</button>
         <button class="menu-item" type="button" role="menuitem" data-accion="ejemplos">Ejemplos</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="claves">Claves de IA</button>
         <button class="menu-item" type="button" role="menuitem" data-accion="ayuda">Ayuda</button>
       </div>
     </div>
