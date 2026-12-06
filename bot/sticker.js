@@ -14,10 +14,11 @@ const run = promisify(execFile)
 export const PACK = { nombre: 'Stickers del bot', autor: 'Bot de Julián' }
 const LADO = 512
 const MAX_ANIMADO = 1000 * 1024 // WhatsApp rechaza stickers animados de más de ~1 MB
-const SEGUNDOS_MAX = 6
+// 15 s, como el bot de stickers (Desktop/bot-stickers): para que entren no se cortan segundos, se
+// achica la imagen y se bajan los fps (ver elegirFluido).
+const SEGUNDOS_MAX = 15
 export const SEGUNDOS_AUDIO_MAX = 12 // probamos 12 s; WhatsApp documenta 10 s, puede recortarlo
 const MAX_AUDIO = 100 * 1024
-const EN_PARALELO = 3 // calidades que se prueban a la vez (la PC tiene 4 núcleos)
 
 /** Agrega el nombre del paquete y el autor, que WhatsApp muestra al tocar el sticker. */
 async function conMetadatos(webp) {
@@ -98,57 +99,105 @@ async function centrado(buffer) {
     .toBuffer()
 }
 
-/** Video o GIF -> sticker animado. Baja calidad y cuadros hasta entrar en el límite de tamaño. */
+/** Filtro de ffmpeg de un cuadro: recorte (opcional), fps, escala a lado x lado y transparencia. */
+function filtroAnimado(recorte, fps, lado) {
+  return `${recorte ? `${recorte},` : ''}fps=${fps},scale=${lado}:${lado}:force_original_aspect_ratio=decrease:flags=lanczos,` +
+    `format=rgba,pad=${lado}:${lado}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
+}
+
+/** Codifica el video como WebP animado (libwebp, con pérdida) y lo devuelve sin metadatos. */
+async function codificarAnimado(entrada, dir, { segundos, inicio = 0, recorte, fps, q, lado, nivel = 4 }) {
+  const salida = path.join(dir, `salida-${lado}-${fps}-${q}-${inicio.toFixed(1)}.webp`)
+  await run(
+    ffmpegPath,
+    ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(inicio), '-i', entrada, '-t', String(segundos), '-an',
+      '-vf', filtroAnimado(recorte, fps, lado), '-fps_mode', 'passthrough', '-c:v', 'libwebp', '-loop', '0',
+      '-q:v', String(q), '-compression_level', String(nivel), '-preset', 'default', '-threads', '4', salida],
+    { windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+  )
+  return readFile(salida)
+}
+
+// Método del bot de stickers (Desktop/bot-stickers): el sticker dura todo el video (hasta SEGUNDOS_MAX).
+// Para que entre en el límite no se cortan segundos: se mide cuánto pesa un cuadro y se elige el
+// tamaño más grande y los fps que entran.
+const MUESTRA_SEGUNDOS = 3 // trozo del video que se codifica para estimar el peso total
+const LADOS_FLUIDOS = [512, 384, 320, 256, 192]
+const FPS_PRUEBA = 10 // las muestras se codifican a 10 fps para medir el peso de un cuadro
+
+/**
+ * Elige el sticker más fluido que entra en `maxBytes`: para cada tamaño (512 -> 384 -> 320 -> 256 -> 192)
+ * mide cuánto pesa un cuadro (muestras al 15 %, 50 % y 85 % del video) y calcula cuántos fps entran.
+ * Se queda con el tamaño más grande que llega a `fpsMin`, y usa ahí todos los fps que entren
+ * (hasta `fpsMax`). Así un video corto o liviano sale grande y fluido, y uno largo baja el tamaño
+ * antes que trabarse. En 192 px se acepta lo que entre (mínimo 3 fps).
+ */
+async function elegirFluido(entrada, dir, { segundos, recorte, maxBytes, fpsMin, fpsMax = 30 }) {
+  const muestra = Math.min(MUESTRA_SEGUNDOS, segundos)
+  const inicios = [0.15, 0.5, 0.85].map((f) => Math.max(0, Math.min(segundos * f - muestra / 2, segundos - muestra)))
+  const presupuesto = maxBytes * 0.93 // margen: la versión final no pesa exactamente lo estimado
+  const fpsQueEntran = (porCuadro) => Math.floor(presupuesto / (porCuadro * segundos))
+  let ref = null // último tamaño medido: { lado, porCuadro }
+  for (const lado of LADOS_FLUIDOS) {
+    const ultimo = lado === LADOS_FLUIDOS[LADOS_FLUIDOS.length - 1]
+    const q = lado >= 384 ? 45 : 40
+    // atajo: achicar baja el peso por cuadro MENOS que la superficie, así que si ni con esta cuenta
+    // optimista llega a fpsMin, el tamaño seguro no sirve y no hace falta medirlo
+    if (ref && !ultimo && fpsQueEntran(ref.porCuadro * (lado / ref.lado) ** 2) < fpsMin) continue
+    let bytes = 0
+    for (const inicio of inicios) {
+      bytes += (await codificarAnimado(entrada, dir, { fps: FPS_PRUEBA, q, lado, segundos: muestra, inicio, recorte, nivel: 2 })).length
+    }
+    const porCuadro = bytes / (FPS_PRUEBA * muestra * inicios.length)
+    ref = { lado, porCuadro }
+    let fps = Math.min(fpsMax, fpsQueEntran(porCuadro))
+    if (fps < fpsMin && !ultimo) continue
+    fps = Math.max(3, fps)
+    // la final; si se pasa, se bajan los fps en proporción a lo que sobró (hasta dos veces)
+    for (let intento = 0; intento < 3; intento++) {
+      const webp = await codificarAnimado(entrada, dir, { segundos, recorte, fps, q, lado })
+      if (webp.length <= maxBytes) {
+        console.log(`[sticker] ${lado} px, ${fps} fps, calidad ${q}: ${Math.round(webp.length / 1024)} KB, ${segundos.toFixed(1)} s`)
+        return webp
+      }
+      const otro = Math.max(3, Math.floor((fps * maxBytes * 0.95) / webp.length))
+      if (otro >= fps) break
+      fps = otro
+    }
+  }
+  throw new Error('El video es demasiado pesado para un sticker, probá con uno más corto.')
+}
+
+/** fps del video original (para no inventar cuadros repetidos): 30 si no se puede leer. */
+async function fpsOriginal(entrada) {
+  let info = ''
+  try {
+    await run(ffmpegPath, ['-hide_banner', '-i', entrada], { windowsHide: true, timeout: 20000 })
+  } catch (error) {
+    info = String(error?.stderr || '')
+  }
+  const f = Number(/, (d+(?:.d+)?) fps/.exec(info)?.[1])
+  return f > 0 ? Math.round(f) : 30
+}
+
+/** Lo mínimo de fps que se le pide a cada duración antes de achicar la imagen: corto = muy fluido. */
+function fpsMinimo(segundos) {
+  return segundos <= 5.5 ? 24 : segundos <= 10.5 ? 20 : segundos <= 20.5 ? 15 : segundos <= 30.5 ? 12 : 8
+}
+
+/** Video o GIF -> sticker animado: dura todo el video (hasta `segundos`); achica imagen y fps para entrar. */
 export async function stickerAnimado(buffer, segundos = SEGUNDOS_MAX, recorte = null) {
   // sin recorte indicado, se buscan las barras negras; '' significa "no recortar"
   if (recorte === null) recorte = await barrasNegras(buffer, segundos)
   const dir = await mkdtemp(path.join(tmpdir(), 'stk-'))
   const entrada = path.join(dir, 'entrada')
-  const salida = path.join(dir, 'salida.webp')
   try {
     await writeFile(entrada, buffer)
-    const intentos = [
-      { fps: 15, q: 60 },
-      { fps: 12, q: 45 },
-      { fps: 10, q: 30 },
-      { fps: 8, q: 20 },
-      { fps: 8, q: 12 },
-      { fps: 6, q: 10 },
-    ]
-    const codificar = async ({ fps, q }, n, signal) => {
-      const archivo = path.join(dir, `salida-${n}.webp`)
-      const filtro =
-        `${recorte ? `${recorte},` : ''}fps=${fps},scale=${LADO}:${LADO}:force_original_aspect_ratio=decrease:flags=lanczos,` +
-        `format=rgba,pad=${LADO}:${LADO}:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
-      await run(
-        ffmpegPath,
-        ['-y', '-i', entrada, '-t', String(segundos), '-an', '-vf', filtro, '-c:v', 'libwebp',
-          '-loop', '0', '-q:v', String(q), '-compression_level', '6', '-preset', 'default', archivo],
-        { windowsHide: true, maxBuffer: 16 * 1024 * 1024, signal },
-      )
-      return readFile(archivo)
-    }
-    // Las calidades se prueban de a varias a la vez y se usa la mejor que entra en el límite:
-    // sale el mismo sticker que probándolas de a una, pero sin esperar una atrás de la otra.
-    let ultimo = null
-    for (let i = 0; i < intentos.length && !(ultimo && ultimo.length <= MAX_ANIMADO); i += EN_PARALELO) {
-      const corte = new AbortController()
-      const tanda = intentos.slice(i, i + EN_PARALELO).map((intento, j) => codificar(intento, i + j, corte.signal))
-      for (const p of tanda) p.catch(() => {}) // las que se cortan a propósito no son un error
-      try {
-        for (const p of tanda) {
-          ultimo = await p
-          if (ultimo.length <= MAX_ANIMADO) break
-        }
-      } finally {
-        corte.abort() // ya hay una que sirve (o falló): las demás no hacen falta
-        await Promise.allSettled(tanda) // que suelten los archivos antes de borrar la carpeta
-      }
-    }
-    if (ultimo.length > MAX_ANIMADO) {
-      throw new Error('El video es demasiado pesado para un sticker, probá con uno más corto.')
-    }
-    return conMetadatos(ultimo)
+    // lo que dura el video de verdad (no el máximo permitido) y sus fps originales
+    const dura = Math.min(segundos, (await duracionDelVideo(entrada)) || segundos)
+    const fpsMax = Math.min(30, await fpsOriginal(entrada))
+    const webp = await elegirFluido(entrada, dir, { segundos: dura, recorte, maxBytes: MAX_ANIMADO, fpsMin: fpsMinimo(dura), fpsMax })
+    return conMetadatos(webp)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

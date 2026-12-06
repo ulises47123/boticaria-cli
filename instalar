@@ -159,9 +159,16 @@ case $- in *i*)
     if [ -n "$__boticaria_nombre" ]; then
       printf '  Hola, \033[1;32m%s\033[0m\n' "$__boticaria_nombre"
     fi
-    printf '  Escribí \033[1;36mboticaria\033[0m para abrir el menú\n\n'
+    printf '  Escribí \033[1;36mboticaria\033[0m para abrir el menú\n'
+    # los programas de la terminal, con sus nombres cortos
+    printf '  \033[1;35myt\033[0m música   \033[1;35mnota\033[0m editor   \033[1;35mexplore\033[0m archivos\n\n'
     unset __boticaria_nombre
-  fi ;;
+  fi
+  # nombres cortos: yt (buscar y escuchar YouTube), nota (nano en español), explore (archivos)
+  command -v ytfzf >/dev/null 2>&1 && alias yt='ytfzf'
+  command -v nano >/dev/null 2>&1 && alias nota='nano'
+  command -v ranger >/dev/null 2>&1 && alias explore='ranger'
+  ;;
 esac
 unset __boticaria_datos
 BLOQUE
