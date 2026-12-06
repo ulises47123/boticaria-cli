@@ -213,6 +213,24 @@ quitar_personalizacion() {
   fi
 }
 
+# Instala paquetes con pkg. Si uno solo no está en el repositorio de Termux (o falla su descarga),
+# apt cancela el pedido entero y no instala nada: en ese caso se prueba de a uno, para que lo que sí
+# existe se instale igual, y se avisa cuáles faltaron.
+instalar_paquetes() {
+  pkg install -y $OPCIONES "$@" </dev/null && return 0
+  [ "$#" -gt 1 ] || return 1
+  echo "Algo falló en la lista: pruebo los paquetes de a uno..."
+  local p faltaron=""
+  for p in "$@"; do
+    pkg install -y $OPCIONES "$p" </dev/null >/dev/null 2>&1 || faltaron="$faltaron $p"
+  done
+  if [ -n "$faltaron" ]; then
+    aviso "no se pudo instalar:$faltaron (no está en el repositorio de Termux o falló la descarga)."
+    return 1
+  fi
+  return 0
+}
+
 instalar_programas_termux() {
   echo "Actualizando los paquetes (la primera vez puede tardar varios minutos)..."
   # Primero se actualizan los paquetes: si no, los programas nuevos quedan con bibliotecas viejas
@@ -221,10 +239,10 @@ instalar_programas_termux() {
   apt-get $OPCIONES -f install -y </dev/null >/dev/null 2>&1 || true
   pkg upgrade -y $OPCIONES </dev/null || true
   # procps trae pkill (para apagar la versión anterior); coreutils, tar y curl por si faltan
-  pkg install -y $OPCIONES git coreutils tar curl procps nodejs-lts ffmpeg termux-tools </dev/null || true
-  # yt-dlp no es obligatorio: si el paquete falla se prueba con pip
+  instalar_paquetes git coreutils tar curl procps nodejs-lts ffmpeg termux-tools || true
+  # yt-dlp no es obligatorio: si el paquete falla se prueba con el otro nombre y después con pip
   if ! ytdlp_ok; then
-    pkg install -y $OPCIONES python-yt-dlp </dev/null || true
+    instalar_paquetes yt-dlp || instalar_paquetes python-yt-dlp || true
   fi
   if ! ytdlp_ok && command -v pip >/dev/null 2>&1; then
     pip install -U yt-dlp </dev/null || true
@@ -384,8 +402,8 @@ paso_extras() {
   echo "nano, fzf, ranger, mpv, ytfzf, figlet, chafa, yt-dlp y termux-api..."
   # less: el visor de las ayudas; jq y chafa los usa ytfzf; yt-dlp baja videos para los flujos;
   # termux-api trae los comandos termux-* (ej. termux-notification). La app Termux:API se instala aparte (F-Droid).
-  if ! pkg install -y $OPCIONES nano fzf ranger mpv ytfzf figlet chafa jq less yt-dlp termux-api </dev/null; then
-    aviso "no se pudo instalar alguno de los extras. Probá después con: instalar"
+  if ! instalar_paquetes nano fzf ranger mpv ytfzf figlet chafa jq less yt-dlp termux-api; then
+    echo "  (los extras no son obligatorios: el bot anda igual. Probá después con: instalar)"
   fi
   local x="$DESTINO/extras"
   copiar_si_falta "$x/mpv/mpv.conf" "$HOME/.config/mpv/mpv.conf"
