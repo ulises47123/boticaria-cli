@@ -118,6 +118,8 @@ const leerVersion = () => {
 // ---------- tu nombre (para el saludo del menú y la bienvenida de Termux) ----------
 
 const ARCHIVO_NOMBRE = path.join(DATOS, 'nombre')
+// Si la persona prefirió no poner nombre: no se vuelve a preguntar y Termux arranca sin cartel ni saludo.
+const ARCHIVO_SIN_NOMBRE = path.join(DATOS, 'sin-nombre')
 
 function leerNombre() {
   try {
@@ -129,22 +131,36 @@ function leerNombre() {
 
 function validarNombre(v) {
   const t = String(v ?? '').trim()
-  if (!t) return 'Escribí un nombre o alias.'
+  if (!t) return // vacío = saltar
   if (t.length > 24) return 'Hasta 24 letras.'
   if (/[\u0000-\u001f\u007f`$\\"']/.test(t)) return 'Usá letras, números, espacios o emojis.'
 }
 
-/** Pregunta el nombre o alias y lo guarda. Devuelve el nombre, o null si se canceló. */
+/** Saltar el nombre: Termux arranca sin cartel ni saludo, y no se vuelve a preguntar. */
+function saltarNombre() {
+  fs.mkdirSync(DATOS, { recursive: true, mode: 0o700 })
+  fs.rmSync(ARCHIVO_NOMBRE, { force: true })
+  fs.rmSync(ARCHIVO_BANNER, { force: true })
+  fs.writeFileSync(ARCHIVO_SIN_NOMBRE, '', { mode: 0o600 })
+}
+
+/** Pregunta el nombre o alias y lo guarda. Vacío = saltar. Devuelve el nombre, '' si se saltó, o null si se canceló. */
 async function pedirNombre(actual = '') {
   const v = await p.text({
     message: '¿Cómo te llamás? (o el alias que quieras)',
-    placeholder: 'ulises',
+    placeholder: 'dejalo vacío y tocá Enter para saltar',
     initialValue: actual,
     validate: validarNombre,
   })
   if (p.isCancel(v)) return null
   const nombre = String(v).trim()
+  if (!nombre) {
+    saltarNombre()
+    p.log.info('Listo, sin nombre: Termux arranca sin cartel ni saludo. Si después querés, está en el menú → Tu nombre.')
+    return ''
+  }
   fs.mkdirSync(DATOS, { recursive: true, mode: 0o700 })
+  fs.rmSync(ARCHIVO_SIN_NOMBRE, { force: true })
   fs.writeFileSync(ARCHIVO_NOMBRE, `${nombre}\n`, { mode: 0o600 })
   const banner = armarBanner(nombre)
   if (banner) console.log(pc.green(banner))
@@ -334,7 +350,7 @@ async function arranqueInicial() {
   if (e.falta) return
   asegurarBanner()
   let presentado = false
-  if (!leerNombre()) {
+  if (!leerNombre() && !fs.existsSync(ARCHIVO_SIN_NOMBRE)) {
     presentado = true
     limpiarPantalla()
     p.intro(pc.bold(pc.green(' la boticaria ')))

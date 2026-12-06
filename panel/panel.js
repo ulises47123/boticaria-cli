@@ -53,6 +53,7 @@ const ICONOS = {
   ojo: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   consola: '<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/>',
   nodos: '<circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6c5 0 4 6 9 6M7.5 18c5 0 4-6 9-6"/>',
+  preguntas: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.3"/><path d="M12 17.2v.1"/>',
 }
 
 function icono(nombre) {
@@ -925,6 +926,7 @@ const MOSAICOS = [
     ['actividad', 'actividad', 'Actividad', 'Qué pasó y quién lo usó'],
     ['avanzado', 'consola', 'Avanzado', 'Consola de Termux'],
     ['desarrollador', 'nodos', 'Modo desarrollador', 'Flujos con nodos, estilo n8n'],
+    ['preguntas', 'preguntas', 'Preguntas frecuentes', 'Por qué se apaga, cuentas, claves y más'],
   ]],
 ]
 
@@ -1833,6 +1835,159 @@ function dibujarBuscador(v) {
     probar, resultados))
 }
 
+// ----- preguntas frecuentes -----
+
+// Respuestas: cada párrafo es un texto; una lista (array) es una lista con viñetas.
+// Lo que va entre comillas invertidas es un comando y se muestra en <code>.
+const PREGUNTAS_FRECUENTES = [
+  ['El bot se apaga o deja de contestar', [
+    ['¿Por qué se apaga el bot cuando minimizo Termux?', [
+      'Android cierra las apps que no estás mirando para ahorrar batería. Entrá en Termux a `boticaria` → «Que no se apague» y hacé los pasos una sola vez: mantener despierto (wake lock), sin optimización de batería, en Xiaomi inicio automático y «Sin restricciones», fijar Termux en recientes con el candado, y en Android 12 o más nuevo «Desactivar restricciones de procesos secundarios» en Opciones de desarrollador.',
+      'Lo mismo se puede abrir con `boticaria bateria`.',
+    ]],
+    ['¿Por qué se cortó de golpe y Termux dice «[Process completed (signal 9)]»?', [
+      'Android mató los procesos de Termux. Suele pasar por lo mismo de arriba, sobre todo por el paso de procesos secundarios en Android 12 o más nuevo. Volvé a encender el bot con `boticaria`.',
+    ]],
+    ['¿Si cierro Termux desde recientes se apaga?', [
+      'Sí. No lo cierres: dejalo en segundo plano y fijalo en recientes con el candado.',
+    ]],
+    ['¿Arranca solo cuando prendo el celular?', [
+      'Solo si lo configurás: en `boticaria` → «Que no se apague» → «Arrancar solo al prender el celular». Necesita la app Termux:Boot, de F-Droid.',
+    ]],
+    ['¿Consume mucha batería?', [
+      'Un poco, porque el celular no se duerme del todo mientras el bot está encendido. Si no lo usás, apagalo desde el menú de `boticaria` (Encender / Apagar).',
+    ]],
+    ['El bot está «Pausado»: ¿qué significa?', [
+      'Sigue conectado, pero solo le contesta al dueño. Se reactiva con el interruptor «Bot activo» de la pantalla de inicio del panel, o escribiendo `/bot encender` en tu chat «Mensaje para mí».',
+    ]],
+    ['¿Cómo veo si el bot está andando?', [
+      'En Termux, `boticaria` → «Estado y registro», o escribí `boticaria estado`. En el panel, la pantalla de inicio muestra si está activo, pausado o apagado.',
+    ]],
+  ]],
+  ['WhatsApp y cuentas', [
+    ['¿Me pueden bloquear la cuenta de WhatsApp?', [
+      'Puede pasar: WhatsApp no permite oficialmente los bots en cuentas comunes, y sus sistemas detectan comportamiento automático. Para bajar el riesgo:',
+      [
+        'Usá un número aparte, no tu número principal.',
+        'No mandes mensajes masivos ni a gente que no te escribió.',
+        'No lo agregues a muchos grupos de golpe.',
+        'Dejá que el número tenga uso normal unos días antes.',
+        'No abuses de los comandos que mandan muchos mensajes.',
+      ],
+      'Si te bloquean, la boticaria no puede recuperar la cuenta.',
+    ]],
+    ['¿Conviene usar mi número personal?', [
+      'Mejor no: usá un chip o número secundario. El bot ve los mensajes de los chats donde está.',
+    ]],
+    ['¿Cómo vinculo WhatsApp?', [
+      'En Termux, `boticaria` → «Vincular WhatsApp»: te da un código de 8 letras. En WhatsApp del celular que va a ser el bot: Dispositivos vinculados → Vincular un dispositivo → Vincular con número de teléfono, y escribí el código.',
+    ]],
+    ['El código de vinculación venció o no anda', [
+      'Los códigos duran poco. Volvé a pedir uno desde el menú y escribilo rápido. Fijate que el número esté con código de país y sin el +.',
+    ]],
+    ['¿Puedo usar WhatsApp en el celular mientras el bot está vinculado?', [
+      'Sí: el bot es un «dispositivo vinculado», como WhatsApp Web.',
+    ]],
+    ['Se desvinculó solo', [
+      'WhatsApp cierra los dispositivos vinculados que no se conectan por un tiempo, o si cerrás la sesión desde el celular. Volvé a vincular con `boticaria` → «Vincular WhatsApp».',
+    ]],
+  ]],
+  ['Panel y seguridad', [
+    ['¿Cómo abro el panel?', [
+      'En Termux, `boticaria` → «Panel de control web». También sirve `boticaria panel`.',
+    ]],
+    ['¿Puedo compartir el enlace del panel?', [
+      'No: el enlace lleva una llave privada. Quien lo tenga puede cambiar todo, y con el modo desarrollador encendido, hasta programar cosas en tu celu.',
+    ]],
+    ['¿El panel anda desde la PC?', [
+      'Sí, si lo abrís «También desde la PC (misma Wi-Fi)» (o con `boticaria panel --red`) y la PC está en el mismo wifi que el celular. Si no, solo se usa desde el celular.',
+    ]],
+    ['¿Dónde quedan mis datos?', [
+      'En el celular, en la carpeta de datos de la boticaria (`~/.laboticaria`). Las claves de las IAs quedan aparte, en `claves-ia.json`, y no se exportan.',
+    ]],
+  ]],
+  ['Mica, IAs y modo desarrollador', [
+    ['¿Mica es gratis?', [
+      'Usa la IA de Groq con tu propia clave. Groq tiene uso gratis con límites. Se carga en `boticaria` → «Mica (IA)».',
+    ]],
+    ['¿Qué es el modo desarrollador?', [
+      'Un editor de flujos con bloques, estilo n8n, para que el bot haga cosas a medida: preguntarle a IAs (Gemini, Grok, NVIDIA, OpenRouter...), guardar datos en una base, bajar videos, cerrar el grupo a una hora, correr comandos de Termux, y más. Viene apagado: se enciende en Termux con `boticaria desarrollador on`.',
+    ]],
+    ['¿Por qué el modo desarrollador solo se enciende desde Termux?', [
+      'Porque con el modo encendido los flujos pueden correr comandos en el celu. Así nadie lo puede prender desde el panel.',
+    ]],
+  ]],
+  ['Terminal y actualizaciones', [
+    ['Escribo en Termux y no se ve hasta que doy Enter', [
+      'Escribí `arreglar` (o `stty sane`) y Enter. La boticaria lo arregla sola en cada prompt.',
+    ]],
+    ['¿Cómo actualizo?', [
+      'En Termux: `boticaria` → «Actualizar», o escribí `instalar --actualizar`.',
+    ]],
+    ['¿Cómo cambio o saco mi nombre del saludo?', [
+      'Entrá en `boticaria` → «Tu nombre» y escribí el nuevo. Si lo dejás vacío y tocás Enter, se saca: Termux arranca sin cartel ni saludo y no te lo vuelve a preguntar.',
+    ]],
+    ['No encuentro el comando `boticaria`', [
+      'Cerrá y volvé a abrir Termux. Si sigue sin aparecer, volvé a correr el instalador (el mismo comando de la instalación).',
+    ]],
+  ]],
+]
+
+// Para buscar sin distinguir mayúsculas ni tildes.
+const sinTildes = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+/** Texto con `comandos` entre comillas invertidas: esos van en <code>. Todo con nodos, nada de innerHTML. */
+function conCodigo(texto) {
+  return String(texto).split(/(`[^`]+`)/).filter(Boolean).map((parte) =>
+    parte.startsWith('`') && parte.endsWith('`') && parte.length > 2
+      ? el('code', { class: 'cmd' }, parte.slice(1, -1))
+      : parte)
+}
+
+function dibujarPreguntas(v) {
+  const grupos = []
+  const buscar = el('input', { type: 'search', placeholder: t('Buscar una pregunta…'), 'aria-label': t('Buscar una pregunta') })
+  const sinResultados = el('div', { class: 'vacio oculto' }, t('No encontré ninguna pregunta con eso. Probá con otra palabra.'))
+
+  const filtrar = () => {
+    const q = sinTildes(buscar.value.trim())
+    let hay = 0
+    for (const g of grupos) {
+      let visibles = 0
+      for (const p of g.items) {
+        const ok = !q || p.texto.includes(q)
+        p.nodo.classList.toggle('oculto', !ok)
+        if (q && ok) p.nodo.open = true // al buscar, se abren las que coinciden
+        if (ok) visibles++
+      }
+      g.sec.classList.toggle('oculto', visibles === 0)
+      hay += visibles
+    }
+    sinResultados.classList.toggle('oculto', hay > 0)
+  }
+  buscar.addEventListener('input', filtrar)
+
+  v.appendChild(el('section', { class: 'tarjeta' }, buscar, sinResultados))
+
+  for (const [grupo, lista] of PREGUNTAS_FRECUENTES) {
+    const items = lista.map(([pregunta, respuesta]) => {
+      const cuerpo = respuesta.map((x) => (Array.isArray(x)
+        ? el('ul', null, x.map((linea) => el('li', null, conCodigo(t(linea)))))
+        : el('p', null, conCodigo(t(x)))))
+      const nodo = el('details', { class: 'pregunta' },
+        el('summary', null, t(pregunta)),
+        el('div', { class: 'respuesta' }, cuerpo))
+      const todo = [t(pregunta), ...respuesta.flat(Infinity).map((x) => t(x))].join(' ')
+      return { nodo, texto: sinTildes(todo) }
+    })
+    const sec = tarjeta(t(grupo), null, ...items.map((p) => p.nodo))
+    grupos.push({ sec, items })
+    v.appendChild(sec)
+  }
+
+  v.appendChild(el('p', { class: 'ayuda' }, conCodigo(t('¿No está tu duda? Mirá la actividad del bot o escribí `boticaria ayuda` en Termux.'))))
+}
+
 // ----- actividad -----
 
 const TIPOS_ACTIVIDAD = [
@@ -2135,6 +2290,7 @@ const SECCIONES = {
   grupo: { titulo: 'Grupo', dibujar: dibujarGrupo },
   modulos: { titulo: 'Módulos', dibujar: dibujarModulos },
   buscador: { titulo: 'Buscador', dibujar: dibujarBuscador },
+  preguntas: { titulo: 'Preguntas frecuentes', dibujar: dibujarPreguntas },
   actividad: { titulo: 'Actividad', dibujar: dibujarActividad },
   ajustes: { titulo: 'Ajustes', dibujar: dibujarAjustes },
   avanzado: { titulo: 'Avanzado', dibujar: (v, p) => window.Consola.dibujar(v, p) }, // consola.js

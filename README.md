@@ -26,7 +26,8 @@ El bot de WhatsApp de la boticaria para Termux, manejado desde la terminal. No h
    lleva directo a vincular tu WhatsApp.
 
 La primera vez te pregunta **tu nombre o alias**: con eso arma la bienvenida de Termux («Hola,
-…»). El instalador también pone la fuente **JetBrainsMono Nerd Font** para que la terminal se vea
+…»). Si no querés, dejalo vacío y tocá Enter: se salta y Termux arranca sin cartel ni saludo
+(después se cambia en el menú → **Tu nombre**). El instalador también pone la fuente **JetBrainsMono Nerd Font** para que la terminal se vea
 linda (si ya tenías una fuente propia en `~/.termux/font.ttf`, no la toca).
 
 Desde ahí en adelante, para entrar escribí una sola palabra, como cualquier app de terminal:
@@ -59,7 +60,7 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | **Que no se apague** | Ayuda a que Android no corte el bot (ver más abajo) |
 | **Música de YouTube** | Buscás una canción y la escuchás desde la terminal (ytfzf + mpv) |
 | **Archivos** | Explorador de archivos (ranger) |
-| **Tu nombre** | Cambia el nombre o alias del saludo |
+| **Tu nombre** | Cambia el nombre o alias del saludo (vacío = sin cartel ni saludo) |
 | **Actualizar** | Baja la última versión y vuelve a abrir el menú |
 | **Modo desarrollador** | Editor visual de flujos estilo n8n (ver abajo) |
 

@@ -302,6 +302,26 @@ input[type=color] { width: 56px; height: 44px; padding: 2px; border: 1px solid v
 .oculto { display: none !important; }
 .separador { height: 1px; background: var(--borde); margin: 12px 0; }
 
+/* ---------- preguntas frecuentes ---------- */
+details.pregunta { border-top: 1px solid var(--borde); }
+details.pregunta:first-of-type { border-top: 0; }
+details.pregunta > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
+  min-height: 48px; padding: 10px 0; font-weight: 600; overflow-wrap: anywhere;
+}
+details.pregunta > summary::-webkit-details-marker { display: none; }
+details.pregunta > summary::after {
+  content: ""; flex: none; margin-left: auto; width: 8px; height: 8px;
+  border-right: 2px solid var(--suave); border-bottom: 2px solid var(--suave);
+  transform: rotate(45deg); transition: transform .2s;
+}
+details.pregunta[open] > summary::after { transform: rotate(-135deg); }
+details.pregunta > summary:focus-visible { outline: 2px solid var(--verde); outline-offset: 2px; border-radius: 8px; }
+details.pregunta .respuesta { padding: 0 0 14px; color: var(--suave); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+details.pregunta .respuesta p { margin: 0 0 8px; }
+details.pregunta .respuesta ul { margin: 4px 0 8px; padding-left: 20px; }
+details.pregunta .respuesta li { margin: 4px 0; }
+
 /* ---------- animaciones (livianas: solo transform y opacidad, 150–300 ms) ---------- */
 /* tocar: se achica un poquito y vuelve con un rebote suave */
 .boton, .mosaico, .chip, .flotante, .icono-boton, .segmentos button, .fila.tocable, .miniatura, .casilla input {
