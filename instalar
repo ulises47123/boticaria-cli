@@ -381,7 +381,7 @@ instalar_nano_es() {
   url="https://github.com/ulises47123/boticaria-cli/releases/download/nano-es-$VERSION_NANO_ES/$nombre"
   echo "Poniendo nano en español..."
   pkg install -y $OPCIONES ncurses libmagic libandroid-support </dev/null >/dev/null 2>&1 || true
-  if curl -fsSL --retry 2 -o "$paquete" "$url" </dev/null \
+  if curl -fsL --retry 2 -o "$paquete" "$url" </dev/null \
       && (cd "$(dirname "$paquete")" && grep " $nombre\$" "$DESTINO/extras/nano-es/sumas.txt" | sha256sum -c --quiet) 2>/dev/null; then
     :
   else

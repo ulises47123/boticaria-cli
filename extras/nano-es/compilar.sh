@@ -32,7 +32,7 @@ clang -O2 -fPIC -c traduccion.c -o traduccion.o
 
 echo "Preparando la compilación..."
 # Las mismas opciones que usa Termux para su nano, más la traducción.
-./configure --prefix="$PREFIJO" --disable-nls --enable-utf8 --with-wordbounds \
+./configure --prefix="$PREFIJO" --disable-nls --enable-utf8 \
   ac_cv_header_glob_h=no ac_cv_header_pwd_h=no gl_cv_func_strcasecmp_works=yes \
   CC=clang CFLAGS="-O2" \
   CPPFLAGS="-DENABLE_NLS -include $PWD/libintl-es.h" \
