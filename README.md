@@ -85,21 +85,21 @@ La configuración completa está en el **panel de control**, que se abre en el n
 Android suele cortar las apps que no se usan, y eso apaga el bot. Para que siga andando:
 
 - **Quitá la restricción de batería para Termux:** en los ajustes de Android, buscá Termux y poné la batería en «Sin restricciones».
-- **Bloqueo de CPU (wakelock):** la opción «Que no se apague» del menú lo activa mientras el bot está encendido.
+- **Bloqueo de CPU (wakelock):** el bot lo pide solo al encenderse (`termux-wake-lock`). Si en la notificación de Termux no dice «wake lock held», tocá «Acquire wakelock».
 - **Arranque automático:** instalá **Termux:Boot** desde [F-Droid](https://f-droid.org/packages/com.termux.boot/). Así el bot vuelve solo cuando prendés el celular. El menú puede configurarlo.
 
 ---
 
 ## Qué hace el bot
 
-- **Stickers:** `/s` y `/sa` (esta última recorta las barras negras de la imagen).
+- **Stickers:** `/s` con fotos, videos y textos, y `/sa` con sonido. Si el video tiene barras negras, las recorta solo.
 - **Descargas:** `/play`, `/youtube`, `/tiktok` y `/descargar`.
-- **Imágenes:** `/imagen` y `/circular`.
-- **IA:** `/mica`, con tonos de respuesta y un límite diario.
+- **Conversiones:** `/imagen` (sticker → imagen) y `/circular` (video → mensaje circular).
+- **IA:** `/mica`, con tonos de respuesta y un límite diario. El nombre se cambia en el panel.
 - **Administración de grupos:** `/kill` y `/admitir`.
 - **Juegos:** con monedas.
-- **Varios:** `/bf`, `/gif` y `/foto`, y comandos personalizados.
-- **Bienvenida:** `/ayuda` saluda con un GIF y explica los comandos.
+- **Varios:** `/bf` (imágenes y GIF), `/foto` (foto de perfil) y tus comandos propios.
+- **Presentación:** `/ayuda` saluda con la imagen o GIF que elijas en el panel y muestra los comandos.
 
 ---
 
