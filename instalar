@@ -87,10 +87,12 @@ ytdlp_ok() { command -v yt-dlp >/dev/null 2>&1; }
 pids_guardian() {
   command -v pgrep >/dev/null 2>&1 || return 0
   local pid destino_real
-  destino_real="$(cd "$DESTINO" 2>/dev/null && pwd -P)"
-  for pid in $(pgrep -f "capa/guardian.mjs" 2>/dev/null); do
-    [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$destino_real" ] && echo "$pid"
+  destino_real="$(cd "$DESTINO" 2>/dev/null && pwd -P || true)"
+  [ -n "$destino_real" ] || return 0
+  for pid in $(pgrep -f "capa/guardian.mjs" 2>/dev/null || true); do
+    if [ "$(readlink "/proc/$pid/cwd" 2>/dev/null || true)" = "$destino_real" ]; then echo "$pid"; fi
   done
+  return 0
 }
 
 guardian_corriendo() {
@@ -110,7 +112,8 @@ guardian_solo_panel() {
 # use el código nuevo; el menú lo vuelve a abrir cuando haga falta) y al desinstalar.
 apagar_web() {
   local pid
-  pid="$(grep -o '"pid": *[0-9]*' "$DATOS/web.json" 2>/dev/null | grep -o '[0-9]*$')"
+  # «|| true»: con set -e, una asignación que falla (no hay web.json) cortaría el instalador
+  pid="$(grep -o '"pid": *[0-9]*' "$DATOS/web.json" 2>/dev/null | grep -o '[0-9]*$' || true)"
   [ -n "$pid" ] || return 0
   if tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "web/servidor.mjs"; then
     kill "$pid" 2>/dev/null && echo "Paré el panel web (se vuelve a abrir desde el menú)."
