@@ -57,6 +57,8 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | **Mica (IA)** | Configura la IA. Necesitás una clave gratis de Groq: https://console.groq.com/keys |
 | **Estado y registro** | Muestra si el bot está andando y los últimos mensajes del registro |
 | **Que no se apague** | Ayuda a que Android no corte el bot (ver más abajo) |
+| **Música de YouTube** | Buscás una canción y la escuchás desde la terminal (ytfzf + mpv) |
+| **Archivos** | Explorador de archivos (ranger) |
 | **Tu nombre** | Cambia el nombre o alias del saludo |
 | **Actualizar** | Baja la última versión y vuelve a abrir el menú |
 
@@ -73,6 +75,26 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | `boticaria registro` | Muestra el registro del bot |
 | `boticaria actualizar` | Actualiza el bot |
 | `boticaria ayuda` | Muestra la ayuda de todos los comandos |
+
+---
+
+## Extras para la terminal
+
+El instalador también deja la terminal lista para usar, en español:
+
+| Programa | Qué es | En español |
+|---|---|---|
+| **nano** | Editor de texto | Se borra el nano de Termux (viene solo en inglés) y se pone uno compilado con la traducción oficial al español. Para usarlo en inglés: `NANO_INGLES=1 nano` |
+| **mpv** | Reproductor | Todos los mensajes de las teclas en español (`~/.config/mpv`) |
+| **ranger** | Explorador de archivos | Comandos en español (`:borrar`, `:renombrar`, `:carpeta`, `:nueva_carpeta`, `:ir_descargas`) y ayuda en español con `g?` |
+| **ytfzf** | Buscar y escuchar YouTube | Solo audio, con miniaturas dibujadas en la terminal |
+| **fzf**, **figlet**, **chafa** | Buscador, letras grandes, imágenes en la terminal | — |
+
+Además pone la fuente **JetBrainsMono Nerd Font** y una bienvenida con **tu nombre en letras
+grandes** cada vez que abrís Termux. Las configuraciones solo se copian si no tenías unas propias.
+
+> ranger y mpv no traen sistema de traducción: lo que está en español son los mensajes, comandos y
+> ayudas que agregamos nosotros. La ayuda original de ranger (`?`) sigue en inglés.
 
 ---
 

@@ -1,0 +1,68 @@
+AYUDA DE RANGER (en español)
+Para salir de esta guía: q
+
+MOVERSE
+  j / k / flechas   abajo / arriba
+  h / l             subir / entrar
+  gg / G            inicio / final
+  H / L             atrás / adelante
+
+ABRIR
+  l o Enter         abre carpeta o archivo
+  r                 abrir con un programa
+
+SELECCIONAR
+  Espacio           marca / desmarca
+  v                 invierte la selección
+  uv                deselecciona todo
+
+COPIAR, CORTAR, PEGAR
+  yy                copiar
+  dd                cortar
+  pp                pegar
+  po                pegar y sobrescribir
+
+BORRAR
+  dD                borrar (con confirmación)
+  :borrar <nombre>  borrar por comando
+
+RENOMBRAR
+  cw                renombrar
+  a                 agregar texto al final
+  A                 editar, cursor al final
+  I                 editar, cursor al inicio
+
+BUSCAR
+  /                 buscar texto
+  n / N             siguiente / anterior
+  f                 buscar mientras escribís
+
+PESTAÑAS
+  gn                pestaña nueva
+  gt / gT           siguiente / anterior
+  Ctrl+W            cerrar pestaña
+
+MARCADORES
+  m<letra>          guardar la carpeta actual
+  `<letra>          ir a la carpeta guardada
+
+OTROS
+  zh                ocultos: mostrar / ocultar
+  q                 cerrar pestaña o salir
+  Q                 salir de todo
+
+COMANDOS EN ESPAÑOL
+  :ayuda            muestra esta guía
+  :tamano           cuánto ocupan
+  :nueva_carpeta <nombre>
+                    crea una carpeta
+  :ir_descargas     va a Descargas
+  (antes: termux-setup-storage)
+
+ALIAS
+  :salir :borrar :renombrar
+  :carpeta :archivo :abrir
+
+Para escribir un comando: usa :
+g? abre esta guía. ? muestra la
+ayuda original de ranger (inglés).

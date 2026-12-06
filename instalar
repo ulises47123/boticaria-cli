@@ -145,7 +145,14 @@ agregar_bloque_bashrc() {
 case $- in *i*)
   if command -v boticaria >/dev/null 2>&1; then
     __boticaria_nombre="$(head -n 1 "$__boticaria_datos/nombre" 2>/dev/null | tr -d '\r\n')"
-    printf '\n\033[1;32m  ╭────────────────────╮\n  │    la boticaria    │\n  ╰────────────────────╯\033[0m\n'
+    echo
+    if [ -s "$__boticaria_datos/banner.txt" ]; then
+      # tu nombre en letras grandes (lo arma el menú con figlet)
+      printf '\033[1;32m'; cat "$__boticaria_datos/banner.txt"; printf '\033[0m'
+      printf '\033[2m  ── la boticaria ──\033[0m\n'
+    else
+      printf '\033[1;32m  ╭────────────────────╮\n  │    la boticaria    │\n  ╰────────────────────╯\033[0m\n'
+    fi
     if [ -n "$__boticaria_nombre" ]; then
       printf '  Hola, \033[1;32m%s\033[0m\n' "$__boticaria_nombre"
     fi
@@ -210,7 +217,7 @@ instalar_programas_termux() {
 }
 
 paso_programas() {
-  titulo "1 de 4: programas"
+  titulo "1 de 5: programas"
   if [ "$TERMUX" = 1 ]; then
     if ! node_ok || ! ffmpeg_ok || ! git_ok || ! ytdlp_ok; then
       instalar_programas_termux
@@ -241,7 +248,7 @@ paso_programas() {
 }
 
 paso_codigo() {
-  titulo "2 de 4: código del bot"
+  titulo "2 de 5: código del bot"
   if [ -d "$DESTINO/.git" ]; then
     echo "Buscando la última versión en $DESTINO..."
     if ! git -C "$DESTINO" pull --ff-only </dev/null; then
@@ -273,7 +280,7 @@ paso_codigo() {
 }
 
 paso_librerias() {
-  titulo "3 de 4: librerías del bot (necesita internet)"
+  titulo "3 de 5: librerías del bot (necesita internet)"
   cd "$DESTINO" || { fallo "no puedo entrar a $DESTINO"; exit 1; }
   # --cpu=wasm32: la versión de "sharp" que anda en el teléfono
   # --legacy-peer-deps: no intenta instalar extras que acá no hacen falta
@@ -284,7 +291,7 @@ paso_librerias() {
 }
 
 paso_prueba_y_comandos() {
-  titulo "4 de 4: prueba y comandos"
+  titulo "4 de 5: prueba y comandos"
 
   # Datos privados: la carpeta y la clave del panel (la clave nunca se muestra)
   mkdir -p "$DATOS"
@@ -341,6 +348,76 @@ paso_prueba_y_comandos() {
     nohup bash "$DESTINO/iniciar.sh" $modo_panel >> "$DATOS/salida.log" 2>&1 </dev/null &
     echo "Bot reiniciado. El registro está en $DATOS/salida.log"
   fi
+}
+
+# ---------- 5: extras para la terminal (nada de esto frena la instalación si falla) ----------
+
+# Copia un archivo de configuración solo si el usuario no tiene uno propio.
+copiar_si_falta() {
+  local origen="$1" destino="$2"
+  [ -f "$origen" ] || return 0
+  if [ -e "$destino" ]; then
+    echo "  (dejo tu $(basename "$destino") de ${destino%/*})"
+    return 0
+  fi
+  mkdir -p "$(dirname "$destino")" && cp "$origen" "$destino"
+}
+
+# nano en español: Termux lo trae solo en inglés. Se baja ya compilado (si hay para este procesador)
+# o se compila acá con extras/nano-es/compilar.sh. Después se borra el nano de Termux.
+VERSION_NANO_ES=9.3
+instalar_nano_es() {
+  if [ "$(cat "$PREFIX/share/nano-es/VERSION" 2>/dev/null)" = "$VERSION_NANO_ES" ] && [ -x "$PREFIX/bin/nano" ]; then
+    echo "nano en español: ya está."
+    return 0
+  fi
+  local arch paquete nombre url
+  arch="$(uname -m)"
+  nombre="nano-es-$VERSION_NANO_ES-$arch.tar.xz"
+  paquete="${TMPDIR:-$PREFIX/tmp}/$nombre"
+  url="https://github.com/ulises47123/boticaria-cli/releases/download/nano-es-$VERSION_NANO_ES/$nombre"
+  echo "Poniendo nano en español..."
+  pkg install -y $OPCIONES ncurses libmagic libandroid-support </dev/null >/dev/null 2>&1 || true
+  if curl -fsSL --retry 2 -o "$paquete" "$url" </dev/null \
+      && (cd "$(dirname "$paquete")" && grep " $nombre\$" "$DESTINO/extras/nano-es/sumas.txt" | sha256sum -c --quiet) 2>/dev/null; then
+    :
+  else
+    rm -f "$paquete"
+    echo "No hay uno ya compilado para este celular ($arch): lo compilo acá (unos minutos)..."
+    if ! pkg install -y $OPCIONES clang make </dev/null >/dev/null 2>&1 \
+        || ! bash "$DESTINO/extras/nano-es/compilar.sh" "$paquete" </dev/null; then
+      rm -f "$paquete"
+      aviso "no pude poner nano en español; queda el de siempre."
+      return 0
+    fi
+  fi
+  # Se borra el nano de Termux (en inglés) y se pone el nuestro en su lugar
+  apt-get remove -y nano </dev/null >/dev/null 2>&1 || true
+  if tar -C "$PREFIX" -xJf "$paquete"; then
+    echo "Listo: nano en español (para usarlo en inglés: NANO_INGLES=1 nano)."
+  else
+    aviso "no pude descomprimir nano en español. Para volver al de siempre: pkg install nano"
+  fi
+  rm -f "$paquete"
+}
+
+paso_extras() {
+  [ "$TERMUX" = 1 ] || return 0
+  titulo "5 de 5: extras para la terminal"
+  echo "fzf, ranger, mpv, ytfzf, figlet y chafa..."
+  # less: el visor de las ayudas; jq y chafa los usa ytfzf
+  if ! pkg install -y $OPCIONES fzf ranger mpv ytfzf figlet chafa jq less </dev/null; then
+    aviso "no se pudo instalar alguno de los extras. Probá después con: instalar"
+  fi
+  local x="$DESTINO/extras"
+  copiar_si_falta "$x/mpv/mpv.conf" "$HOME/.config/mpv/mpv.conf"
+  copiar_si_falta "$x/mpv/input.conf" "$HOME/.config/mpv/input.conf"
+  copiar_si_falta "$x/ranger/rc.conf" "$HOME/.config/ranger/rc.conf"
+  copiar_si_falta "$x/ranger/commands.py" "$HOME/.config/ranger/commands.py"
+  # la ayuda en español es nuestra: se actualiza siempre
+  mkdir -p "$HOME/.config/ranger" && cp -f "$x/ranger/AYUDA.txt" "$HOME/.config/ranger/AYUDA.txt" 2>/dev/null || true
+  copiar_si_falta "$x/ytfzf/conf.sh" "$HOME/.config/ytfzf/conf.sh"
+  instalar_nano_es || true
 }
 
 resumen() {
@@ -439,6 +516,8 @@ main() {
   paso_codigo
   paso_librerias
   paso_prueba_y_comandos
+  set +e
+  paso_extras
   resumen
   abrir_menu
 }

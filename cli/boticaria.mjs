@@ -41,6 +41,8 @@ Uso:
   boticaria panel [--red]    arranca el panel web y muestra el link
                              (--red: también se puede abrir desde la PC, misma Wi-Fi)
   boticaria registro         muestra las últimas líneas del registro
+  boticaria musica <busca>   busca en YouTube y escucha (ytfzf)
+  boticaria archivos         explora los archivos (ranger)
   boticaria actualizar       actualiza la boticaria
   boticaria ayuda            muestra esta ayuda`
 
@@ -140,8 +142,53 @@ async function pedirNombre(actual = '') {
   const nombre = String(v).trim()
   fs.mkdirSync(DATOS, { recursive: true, mode: 0o700 })
   fs.writeFileSync(ARCHIVO_NOMBRE, `${nombre}\n`, { mode: 0o600 })
+  const banner = armarBanner(nombre)
+  if (banner) console.log(pc.green(banner))
   p.log.success(`¡Hola, ${nombre}! Cada vez que abras Termux te voy a saludar.`)
   return nombre
+}
+
+// ---------- banner de bienvenida (el nombre en letras grandes, con figlet) ----------
+
+const ARCHIVO_BANNER = path.join(DATOS, 'banner.txt')
+// de la más linda a la más angosta: se usa la primera que entra en el celular
+const FUENTES_BANNER = ['slant', 'standard', 'small', 'smslant', 'mini']
+const ANCHO_BANNER = 44
+
+/** Arma $DATOS/banner.txt con el nombre en letras grandes. Devuelve el texto, o '' si no hay figlet. */
+function armarBanner(nombre) {
+  // figlet no sabe de acentos ni emojis: para el dibujo se usan letras simples
+  const simple = nombre
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^\x20-\x7e]/g, '')
+    .trim()
+  let texto = ''
+  if (simple) {
+    for (const fuente of FUENTES_BANNER) {
+      const r = spawnSync('figlet', ['-f', fuente, '-w', '200', simple], { encoding: 'utf8' })
+      if (r.error || r.status !== 0) {
+        if (r.error?.code === 'ENOENT') break // no está figlet
+        continue
+      }
+      const lineas = r.stdout.replace(/\s+$/, '').split('\n').map((l) => l.replace(/\s+$/, ''))
+      if (Math.max(...lineas.map((l) => l.length)) <= ANCHO_BANNER) {
+        texto = lineas.join('\n')
+        break
+      }
+    }
+  }
+  try {
+    if (texto) fs.writeFileSync(ARCHIVO_BANNER, `${texto}\n`, { mode: 0o600 })
+    else fs.rmSync(ARCHIVO_BANNER, { force: true })
+  } catch {}
+  return texto
+}
+
+/** Si hay nombre pero falta el banner (por ejemplo, figlet se instaló después), lo arma. */
+function asegurarBanner() {
+  const nombre = leerNombre()
+  if (nombre && !fs.existsSync(ARCHIVO_BANNER)) armarBanner(nombre)
 }
 
 /** Limpia la pantalla solo si es una terminal de verdad. */
@@ -267,6 +314,7 @@ async function menuPrincipal() {
 async function arranqueInicial() {
   let e = await estadoActual()
   if (e.falta) return
+  asegurarBanner()
   let presentado = false
   if (!leerNombre()) {
     presentado = true
@@ -308,6 +356,8 @@ function opcionesMenu(e) {
     { value: 'mica', label: 'Mica (IA)', hint: 'clave de Groq' },
     { value: 'estado', label: 'Estado y registro' },
     { value: 'proteger', label: 'Que no se apague', hint: 'consejos y arranque automático' },
+    { value: 'musica', label: 'Música de YouTube', hint: 'buscar y escuchar (ytfzf)' },
+    { value: 'archivos', label: 'Archivos', hint: 'explorar el celular (ranger)' },
     { value: 'nombre', label: 'Tu nombre', hint: 'el saludo de Termux' },
     { value: 'actualizar', label: 'Actualizar' },
     { value: 'salir', label: 'Salir' },
@@ -323,6 +373,8 @@ const ACCIONES = {
   mica: () => flujoMica(),
   estado: () => flujoEstado(),
   proteger: () => flujoProteger(),
+  musica: () => flujoMusica(),
+  archivos: () => abrirPrograma('ranger', []),
   nombre: () => pedirNombre(leerNombre()),
   actualizar: () => flujoActualizar(),
 }
@@ -339,6 +391,28 @@ async function correrAccion(accion, e) {
     p.log.error(mensajeDe(err))
   }
   // (la pausa la hace el menú para que los resultados se vean)
+}
+
+/** Abre un programa de pantalla completa (ranger, ytfzf) y vuelve al menú cuando se cierra. */
+function abrirPrograma(cmd, args) {
+  const r = spawnSync(cmd, args, { stdio: 'inherit' })
+  if (r.error?.code === 'ENOENT') {
+    p.log.warn(`Falta ${cmd}. Escribí  instalar  para ponerlo.`)
+    return
+  }
+  limpiarPantalla()
+}
+
+async function flujoMusica() {
+  const busqueda = await p.text({
+    message: '¿Qué querés escuchar?',
+    placeholder: 'tini cupido',
+    validate: (v) => (String(v ?? '').trim() ? undefined : 'Escribí algo para buscar.'),
+  })
+  if (p.isCancel(busqueda)) return
+  p.log.info('Elegí con las flechas y Enter. Espacio pausa, 9/0 volumen, q pasa a la siguiente. Esc vuelve.')
+  await dormir(1200)
+  abrirPrograma('ytfzf', [String(busqueda).trim()])
 }
 
 async function apagarBot() {
@@ -748,6 +822,17 @@ async function principal() {
       return subPanel(resto.includes('--red'))
     case 'registro':
       return subRegistro()
+    case 'musica':
+    case 'música':
+      if (!resto.length) {
+        console.log('Uso: boticaria musica <qué querés escuchar>')
+        return 1
+      }
+      abrirPrograma('ytfzf', [resto.join(' ')])
+      return 0
+    case 'archivos':
+      abrirPrograma('ranger', [])
+      return 0
     case 'actualizar':
       return subActualizar()
     case 'ayuda':
