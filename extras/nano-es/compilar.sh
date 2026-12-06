@@ -18,7 +18,18 @@ SALIDA="${1:?Uso: bash compilar.sh <archivo-de-salida.tar.xz>}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 PREFIJO="${PREFIX:-/data/data/com.termux/files/usr}"
 TRABAJO="$(mktemp -d "${TMPDIR:-$PREFIJO/tmp}/nano-es.XXXXXX")"
-trap 'rm -rf "$TRABAJO"' EXIT
+# Todo lo que dicen configure y make queda acá; si algo falla se muestran las últimas líneas.
+REGISTRO="${TMPDIR:-$PREFIJO/tmp}/nano-es-compilacion.log"
+: > "$REGISTRO"
+al_salir() {
+  local codigo=$?
+  if [ "$codigo" != 0 ]; then
+    echo "ERROR: no se pudo compilar nano en español. Últimas líneas ($REGISTRO):" >&2
+    tail -n 15 "$REGISTRO" >&2
+  fi
+  rm -rf "$TRABAJO"
+}
+trap al_salir EXIT
 
 cd "$TRABAJO"
 echo "Bajando nano ${VERSION_NANO}..."
@@ -28,21 +39,23 @@ tar xf nano.tar.xz
 cd "nano-${VERSION_NANO}"
 
 cp "$AQUI/libintl-es.h" "$AQUI/traduccion.c" "$AQUI/traduccion-tabla.h" .
-clang -O2 -fPIC -c traduccion.c -o traduccion.o
+# Termux no trae <libintl.h> y gnulib (lib/gettext.h) lo incluye siempre que hay ENABLE_NLS.
+mkdir -p incluir && cp libintl-es.h incluir/libintl.h
+clang -O2 -fPIC -c traduccion.c -o traduccion.o >>"$REGISTRO" 2>&1
 
 echo "Preparando la compilación..."
 # Las mismas opciones que usa Termux para su nano, más la traducción.
 ./configure --prefix="$PREFIJO" --disable-nls --enable-utf8 \
   ac_cv_header_glob_h=no ac_cv_header_pwd_h=no gl_cv_func_strcasecmp_works=yes \
   CC=clang CFLAGS="-O2" \
-  CPPFLAGS="-DENABLE_NLS -include $PWD/libintl-es.h" \
-  LIBS="$PWD/traduccion.o -landroid-support" >/dev/null
+  CPPFLAGS="-DENABLE_NLS -I$PWD/incluir -include $PWD/libintl-es.h" \
+  LIBS="$PWD/traduccion.o -landroid-support" >>"$REGISTRO" 2>&1
 
 echo "Compilando (un par de minutos)..."
-make -j"$(nproc 2>/dev/null || echo 2)" >/dev/null
+make -j"$(nproc 2>/dev/null || echo 2)" >>"$REGISTRO" 2>&1
 
 DESTINO="$TRABAJO/destino"
-make install DESTDIR="$DESTINO" >/dev/null
+make install DESTDIR="$DESTINO" >>"$REGISTRO" 2>&1
 RAIZ_PAQUETE="$DESTINO$PREFIJO"
 # Coloreado de sintaxis, igual que el nano de Termux
 mkdir -p "$RAIZ_PAQUETE/etc"

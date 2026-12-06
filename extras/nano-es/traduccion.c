@@ -65,3 +65,30 @@ char *textdomain(const char *domainname)
 {
 	return (char *)domainname;
 }
+
+char *dgettext(const char *domainname, const char *msgid)
+{
+	(void)domainname;
+	return gettext(msgid);
+}
+
+char *dcgettext(const char *domainname, const char *msgid, int category)
+{
+	(void)domainname;
+	(void)category;
+	return gettext(msgid);
+}
+
+char *dngettext(const char *domainname, const char *singular, const char *plural, unsigned long int n)
+{
+	(void)domainname;
+	return ngettext(singular, plural, n);
+}
+
+char *dcngettext(const char *domainname, const char *singular, const char *plural, unsigned long int n,
+                 int category)
+{
+	(void)domainname;
+	(void)category;
+	return ngettext(singular, plural, n);
+}
