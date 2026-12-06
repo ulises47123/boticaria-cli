@@ -25,6 +25,10 @@ El bot de WhatsApp de la boticaria para Termux, manejado desde la terminal. No h
 3. Esperá a que termine (la primera vez, varios minutos). Al final **se abre el menú solo** y te
    lleva directo a vincular tu WhatsApp.
 
+La primera vez te pregunta **tu nombre o alias**: con eso arma la bienvenida de Termux («Hola,
+…»). El instalador también pone la fuente **JetBrainsMono Nerd Font** para que la terminal se vea
+linda (si ya tenías una fuente propia en `~/.termux/font.ttf`, no la toca).
+
 Desde ahí en adelante, para entrar escribí una sola palabra, como cualquier app de terminal:
 
 ```bash
@@ -53,7 +57,8 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | **Mica (IA)** | Configura la IA. Necesitás una clave gratis de Groq: https://console.groq.com/keys |
 | **Estado y registro** | Muestra si el bot está andando y los últimos mensajes del registro |
 | **Que no se apague** | Ayuda a que Android no corte el bot (ver más abajo) |
-| **Actualizar** | Baja la última versión del bot |
+| **Tu nombre** | Cambia el nombre o alias del saludo |
+| **Actualizar** | Baja la última versión y vuelve a abrir el menú |
 
 ### Comandos para usar desde scripts
 

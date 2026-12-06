@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import pc from 'picocolors'
 import * as p from '@clack/prompts'
 import {
@@ -109,6 +109,41 @@ const leerVersion = () => {
   }
 }
 
+// ---------- tu nombre (para el saludo del menú y la bienvenida de Termux) ----------
+
+const ARCHIVO_NOMBRE = path.join(DATOS, 'nombre')
+
+function leerNombre() {
+  try {
+    return fs.readFileSync(ARCHIVO_NOMBRE, 'utf8').trim().slice(0, 24)
+  } catch {
+    return ''
+  }
+}
+
+function validarNombre(v) {
+  const t = String(v ?? '').trim()
+  if (!t) return 'Escribí un nombre o alias.'
+  if (t.length > 24) return 'Hasta 24 letras.'
+  if (/[\u0000-\u001f\u007f`$\\"']/.test(t)) return 'Usá letras, números, espacios o emojis.'
+}
+
+/** Pregunta el nombre o alias y lo guarda. Devuelve el nombre, o null si se canceló. */
+async function pedirNombre(actual = '') {
+  const v = await p.text({
+    message: '¿Cómo te llamás? (o el alias que quieras)',
+    placeholder: 'ulises',
+    initialValue: actual,
+    validate: validarNombre,
+  })
+  if (p.isCancel(v)) return null
+  const nombre = String(v).trim()
+  fs.mkdirSync(DATOS, { recursive: true, mode: 0o700 })
+  fs.writeFileSync(ARCHIVO_NOMBRE, `${nombre}\n`, { mode: 0o600 })
+  p.log.success(`¡Hola, ${nombre}! Cada vez que abras Termux te voy a saludar.`)
+  return nombre
+}
+
 /** Limpia la pantalla solo si es una terminal de verdad. */
 function limpiarPantalla() {
   if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[3J\x1b[H')
@@ -124,6 +159,8 @@ function dibujarEncabezado(e) {
   console.log(pc.green(`╭${'─'.repeat(ancho)}╮`))
   console.log(pc.green('│') + pc.bold(pc.green(titulo.padEnd(ancho))) + pc.green('│'))
   console.log(pc.green(`╰${'─'.repeat(ancho)}╯`))
+  const nombre = leerNombre()
+  if (nombre) console.log(`  Hola, ${pc.bold(pc.green(nombre))}`)
   console.log(`  ${lineaEstado(e)}`)
   console.log(e.numero ? `  Número: ${pc.dim(enmascarar(e.numero))}` : '')
   console.log('')
@@ -211,7 +248,12 @@ async function menuPrincipal() {
     dibujarEncabezado(e)
     const eleccion = await p.select({ message: '¿Qué querés hacer?', options: opcionesMenu(e) })
     if (p.isCancel(eleccion) || eleccion === 'salir') break
-    await correrAccion(eleccion, e)
+    if ((await correrAccion(eleccion, e)) === 'reabrir') {
+      // el código de este proceso es el viejo: se abre el menú de nuevo con el actualizado
+      await dormir(1500)
+      const r = spawnSync(process.execPath, [process.argv[1]], { stdio: 'inherit' })
+      process.exit(r.status ?? 0)
+    }
     await pausa()
   }
   limpiarPantalla()
@@ -225,6 +267,14 @@ async function menuPrincipal() {
 async function arranqueInicial() {
   let e = await estadoActual()
   if (e.falta) return
+  let presentado = false
+  if (!leerNombre()) {
+    presentado = true
+    limpiarPantalla()
+    p.intro(pc.bold(pc.green(' la boticaria ')))
+    p.log.message('¡Bienvenido! Antes de empezar, contame quién sos.')
+    await pedirNombre()
+  }
   const haySesion = fs.existsSync(path.join(DATOS, 'sesion'))
   if (!e.activo && (e.numero || haySesion)) {
     limpiarPantalla()
@@ -235,13 +285,15 @@ async function arranqueInicial() {
     else s.error('El guardián no arrancó. Mirá "Estado y registro".')
     e = await estadoActual()
   }
-  if (!e.numero) await asistenteInicial()
+  if (!e.numero) await asistenteInicial(presentado)
 }
 
 /** Primera vez: vincular WhatsApp antes del menú. Ctrl+C lo saltea. */
-async function asistenteInicial() {
-  limpiarPantalla()
-  p.intro(pc.bold(pc.green(' la boticaria ')))
+async function asistenteInicial(yaPresentado = false) {
+  if (!yaPresentado) {
+    limpiarPantalla()
+    p.intro(pc.bold(pc.green(' la boticaria ')))
+  }
   p.log.message('Primero vinculemos tu WhatsApp. Si no querés ahora, apretá Ctrl+C.')
   await flujoVincular()
   p.outro('Seguimos en el menú. Podés vincular después desde ahí.')
@@ -256,6 +308,7 @@ function opcionesMenu(e) {
     { value: 'mica', label: 'Mica (IA)', hint: 'clave de Groq' },
     { value: 'estado', label: 'Estado y registro' },
     { value: 'proteger', label: 'Que no se apague', hint: 'consejos y arranque automático' },
+    { value: 'nombre', label: 'Tu nombre', hint: 'el saludo de Termux' },
     { value: 'actualizar', label: 'Actualizar' },
     { value: 'salir', label: 'Salir' },
   ]
@@ -270,6 +323,7 @@ const ACCIONES = {
   mica: () => flujoMica(),
   estado: () => flujoEstado(),
   proteger: () => flujoProteger(),
+  nombre: () => pedirNombre(leerNombre()),
   actualizar: () => flujoActualizar(),
 }
 
@@ -280,7 +334,7 @@ async function correrAccion(accion, e) {
     return
   }
   try {
-    await ACCIONES[accion](e)
+    return await ACCIONES[accion](e)
   } catch (err) {
     p.log.error(mensajeDe(err))
   }
