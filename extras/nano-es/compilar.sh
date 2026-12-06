@@ -65,10 +65,19 @@ mkdir -p incluir && cp libintl-es.h incluir/libintl.h
 clang -O2 -fPIC -c traduccion.c -o traduccion.o >>"$REGISTRO" 2>&1
 
 echo "Preparando la compilación..."
+# En Termux configure se cree que está en «linux-gnu» y da por hechas funciones que Android recién
+# trae en versiones nuevas (getrandom es de Android 9). Diciéndole que es Android, gnulib pone las suyas.
+case "$(uname -m)" in
+  aarch64) SISTEMA=aarch64-linux-android ;;
+  arm*) SISTEMA=arm-linux-androideabi ;;
+  x86_64) SISTEMA=x86_64-linux-android ;;
+  i?86) SISTEMA=i686-linux-android ;;
+  *) SISTEMA="$(uname -m)-linux-android" ;;
+esac
 # Las mismas opciones que usa Termux para su nano, más la traducción. Sin -include: configure pasa
 # CPPFLAGS por el preprocesador para armar sus avisos y el contenido del encabezado terminaba como
 # opciones de clang. nano ya incluye <libintl.h> (el de incluir/) porque configure lo encuentra.
-./configure --prefix="$PREFIJO" --disable-nls --enable-utf8 \
+./configure --build="$SISTEMA" --host="$SISTEMA" --prefix="$PREFIJO" --disable-nls --enable-utf8 \
   ac_cv_header_glob_h=no ac_cv_header_pwd_h=no gl_cv_func_strcasecmp_works=yes \
   CC=clang CFLAGS="-O2" \
   CPPFLAGS="-DENABLE_NLS -I$PWD/incluir" \
