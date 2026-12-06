@@ -30,6 +30,7 @@ import { aCircular } from './circular.js'
 import { esStickerAnimado, stickerAImagen } from './convertir.js'
 import { admitir, expulsar, gifDeExpulsion } from './grupo.js'
 import { preguntarAMica, separarTono } from './mica.js'
+import { coincide, crearMemoria, dispararFlujos, iniciarReloj } from './flujos.js'
 
 const logger = pino({ level: 'silent' })
 const CARPETA_SESION = 'sesion'
@@ -845,6 +846,8 @@ async function comandoExpulsar({ sock, m, contenido, grupo, responder }, escrito
 }
 
 /** /mica [tono] pregunta. La clave la guarda el panel en «mica-clave» (fuera de la config). */
+const ajustesMica = (cfg) => ({ cupoDiario: cfg.mica.cupoDiario, tonoPorDefecto: cfg.mica.tonoPorDefecto, zona: cfg.general.zona || undefined, nombre: cfg.presentacion.nombre, palabra: palabraDelBot(cfg) || 'mica' })
+
 async function comandoMica({ responder }, escrito, quien) {
   const cfg = config()
   const { tono, pregunta } = separarTono(escrito)
@@ -852,7 +855,7 @@ async function comandoMica({ responder }, escrito, quien) {
     pregunta, tono,
     usuarioId: quien.numeros[0] || quien.jids[0] || '',
     sinLimite: quien.nivel === 'dueno',
-    ajustes: { cupoDiario: cfg.mica.cupoDiario, tonoPorDefecto: cfg.mica.tonoPorDefecto, zona: cfg.general.zona || undefined, nombre: cfg.presentacion.nombre, palabra: palabraDelBot(cfg) || 'mica' },
+    ajustes: ajustesMica(cfg),
   })
   return responder({ text: r.texto })
 }
@@ -1155,6 +1158,115 @@ function moduloDe(id, ctx) {
   return COMANDOS[id]?.modulo || 'sistema'
 }
 
+// ---------- modo desarrollador (flujos del editor visual, ver flujos.js) ----------
+
+// Lo que los flujos recuerdan (contadores, variables «siempre») queda en la carpeta de datos.
+const memoriaFlujos = crearMemoria('flujos-memoria.json')
+
+/** El medio que trae el mensaje mismo, con los nombres de los flujos. */
+function medioParaFlujos(contenido) {
+  if (contenido?.imageMessage) return 'imagen'
+  if (contenido?.videoMessage) return 'video'
+  if (contenido?.stickerMessage) return 'sticker'
+  if (contenido?.audioMessage) return 'audio'
+  const mime = contenido?.documentMessage?.mimetype || ''
+  if (mime.startsWith('image/')) return 'imagen'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('audio/')) return 'audio'
+  return ''
+}
+
+/** Manda algo por la conexión viva; si WhatsApp no deja citar, va sin cita. */
+async function mandarDesdeFlujo(jid, cuerpo, citado = null) {
+  const sock = await conexionLista()
+  try {
+    return await conLimite(sock.sendMessage(jid, cuerpo, citado ? { quoted: citado } : {}), 120000, 'WhatsApp tardó demasiado en recibir el mensaje.')
+  } catch (error) {
+    if (citado && /not-acceptable/i.test(error?.message || '')) return mandarDesdeFlujo(jid, cuerpo, null)
+    throw error
+  }
+}
+
+const anotarDeFlujo = (texto, nivel) => anotar(nivel === 'error' ? 'error' : 'comando', { modulo: 'flujos', comando: 'flujo', ok: nivel !== 'error', texto: String(texto).slice(0, 500) })
+
+async function micaDesdeFlujo(pregunta, usuarioId, sinLimite) {
+  const r = await preguntarAMica({ pregunta, usuarioId, sinLimite, ajustes: ajustesMica(config()) })
+  return r.texto
+}
+
+/** «Usar un comando del bot» desde un flujo: como si la persona lo escribiera, con sus permisos. */
+async function comandoDesdeFlujo(ctx, texto, quien) {
+  const cfg = config()
+  const t = traducirAlias(cfg, texto)
+  let pedido = null
+  const propio = buscarComando(cfg, palabraDe(t))
+  if (propio?.tipo === 'propio') pedido = { tipo: 'propio', id: propio.id, comando: propio.comando }
+  else {
+    const delBot = identificar(t)
+    if (delBot) pedido = { tipo: 'bot', id: delBot.id, r: delBot.r }
+  }
+  if (!pedido) throw new Error(`El comando «${texto.slice(0, 40)}» no existe.`)
+  const permiso = puedeUsar(cfg, quien, pedido, { grupo: ctx.grupo })
+  if (!permiso.ok) throw new Error(permiso.mensaje)
+  await ejecutar(ctx, pedido, t, quien)
+}
+
+/** Las herramientas de los flujos que arrancan solos (por horario): no hay mensaje al que contestar. */
+function herramientasDeReloj(jid) {
+  return {
+    responder: (texto) => mandarDesdeFlujo(jid, { text: texto }),
+    enviar: (destino, texto) => mandarDesdeFlujo(destino, { text: texto }),
+    reaccionar: async () => {},
+    comando: async () => {
+      throw new Error('Los comandos del bot necesitan un mensaje: no se pueden usar desde un disparador por horario.')
+    },
+    mica: (pregunta) => micaDesdeFlujo(pregunta, 'flujos', true),
+    anotar: anotarDeFlujo,
+  }
+}
+
+/** Le pasa el mensaje a los flujos activos. Devuelve true si un flujo lo tomó como comando. */
+async function atenderFlujos(sock, m, contenido, textoOriginal, cfg) {
+  const esComando = /^[\/!.]/.test(textoOriginal)
+  const remoto = m.key.remoteJid || ''
+  const evento = {
+    tipo: 'mensaje',
+    texto: textoOriginal,
+    esComando,
+    comando: esComando ? palabraDe(textoOriginal) : '',
+    args: esComando ? textoOriginal.replace(/^[\/!.]\s*[^\s*_~`]+/, '').trim() : '',
+    medio: medioParaFlujos(contenido),
+    esGrupo: remoto.endsWith('@g.us'),
+    chat: remoto,
+    grupo: '',
+    autor: plano(m.pushName) || '',
+    numero: '',
+    nivel: 'todos',
+    deMi: Boolean(m.key.fromMe),
+  }
+  // antes de buscar quién es (eso tarda) se mira si algún disparador puede coincidir
+  if (!cfg.flujos.some((f) => f.activo && f.nodos.some((n) => coincide(n, evento)))) return false
+  const grupo = evento.esGrupo ? remoto : ''
+  const quien = await personaDe(sock, m)
+  if (!atiende(cfg, quien, { grupo }).ok) return false
+  const chat = await resolverChat(sock, m)
+  const nombreGrupo = grupo ? await nombreDeGrupo(sock, grupo) : ''
+  Object.assign(evento, { chat, grupo: nombreGrupo, numero: quien.numeros[0] || '', nivel: quien.nivel })
+  const ctx = { sock, m, contenido, chat, grupo, nombreGrupo, responder: (cuerpo) => mandarDesdeFlujo(chat, cuerpo, m) }
+  const herramientas = {
+    responder: (texto, { citar = true } = {}) => mandarDesdeFlujo(chat, { text: texto }, citar ? m : null),
+    enviar: (destino, texto) => mandarDesdeFlujo(destino, { text: texto }),
+    reaccionar: (emoji) => reaccionar(sock, chat, m, emoji),
+    comando: (texto) => comandoDesdeFlujo(ctx, texto, quien),
+    mica: (pregunta) => micaDesdeFlujo(pregunta, quien.numeros[0] || quien.jids[0] || '', quien.nivel === 'dueno'),
+    anotar: anotarDeFlujo,
+  }
+  const { consumido, corridas } = dispararFlujos(cfg.flujos, evento, herramientas, { memoria: memoriaFlujos, zona: cfg.general.zona || '' })
+  corridas.catch((e) => console.error(`[${hora()}] error en un flujo:`, e?.message || e))
+  if (consumido) console.log(`[${hora()}] /${evento.comando} lo atiende un flujo (${m.key.id})`)
+  return consumido
+}
+
 export async function atender(sock, m) {
   const contenido = normalizeMessageContent(m.message)
   // se quitan signos sueltos delante de la barra ("./s", "* /s", "•/s"): la gente los copia de la ayuda
@@ -1162,6 +1274,8 @@ export async function atender(sock, m) {
   const textoOriginal = textoDe(contenido).replace(/^[\s.*•·_~`'">-]+(?=[\/!])/, '').replace(/[\s*~`]+$/, '')
   recordarMedio(m, contenido) // se guarda aunque no traiga comando, por si es parte de un álbum
   const cfg = config()
+  // Modo desarrollador: los flujos ven los mensajes antes. Si uno toma el comando, el bot no hace nada más.
+  if (cfg.flujos.length && (await atenderFlujos(sock, m, contenido, textoOriginal, cfg))) return
   const esComando = /^[\/!.]/.test(textoOriginal)
   // sin comando solo interesa si hay respuestas automáticas o comandos con palabras clave
   const hayPalabras = cfg.respuestas.some((r) => r.activo) || cfg.personalizados.some((p) => p.activo && p.palabras.length)
@@ -1490,4 +1604,10 @@ if (!process.env.BOT_SIN_CONEXION) {
   process.on('unhandledRejection', (e) => console.error(`[${hora()}] error no atendido:`, e?.message || e))
   // Antes de conectarse se prepara la memoria del procesador de imágenes (ver capa/sharp).
   Promise.resolve(sharp.listo).catch(() => {}).finally(arrancar)
+  // flujos que arrancan solos (cada tantos minutos o a una hora): solo con el bot prendido en el panel
+  iniciarReloj({
+    flujos: () => (config().general.activo ? config().flujos : []),
+    herramientasPara: herramientasDeReloj,
+    opciones: () => ({ memoria: memoriaFlujos, zona: config().general.zona || '' }),
+  })
 }

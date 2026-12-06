@@ -45,7 +45,7 @@ const SEGURIDAD = {
 // Límites de cuerpo: los del guardián más un megabyte de margen.
 function limiteDe(clave) {
   if (clave === 'POST /importar/revisar') return 32 * MEGA + MEGA + MEGA
-  if (['POST /medios', 'POST /vista-previa', 'PUT /config'].includes(clave)) return 8 * MEGA + MEGA
+  if (['POST /medios', 'POST /vista-previa', 'PUT /config', 'PUT /flujos', 'POST /flujos/probar'].includes(clave)) return 8 * MEGA + MEGA
   return 64 * 1024 + MEGA
 }
 

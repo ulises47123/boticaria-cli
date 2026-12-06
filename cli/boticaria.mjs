@@ -44,6 +44,7 @@ Uso:
   boticaria musica <busca>   busca en YouTube y escucha (ytfzf)
   boticaria archivos         explora los archivos (ranger)
   boticaria actualizar       actualiza la boticaria
+  boticaria desarrollador    abre el editor de flujos (modo desarrollador)
   boticaria ayuda            muestra esta ayuda`
 
 const NOMBRE_ESTADO = {
@@ -360,11 +361,12 @@ function opcionesMenu(e) {
     { value: 'archivos', label: 'Archivos', hint: 'explorar el celular (ranger)' },
     { value: 'nombre', label: 'Tu nombre', hint: 'el saludo de Termux' },
     { value: 'actualizar', label: 'Actualizar' },
+    { value: 'desarrollador', label: 'Modo desarrollador', hint: 'flujos con nodos, estilo n8n' },
     { value: 'salir', label: 'Salir' },
   ]
 }
 
-const NECESITAN_INSTALACION = new Set(['bot', 'vincular', 'panel', 'mica', 'estado'])
+const NECESITAN_INSTALACION = new Set(['bot', 'vincular', 'panel', 'mica', 'estado', 'desarrollador'])
 
 const ACCIONES = {
   bot: (e) => (e.activo && e.estado !== 'apagado' ? apagarBot() : encenderBot(e)),
@@ -377,6 +379,7 @@ const ACCIONES = {
   archivos: () => abrirPrograma('ranger', []),
   nombre: () => pedirNombre(leerNombre()),
   actualizar: () => flujoActualizar(),
+  desarrollador: () => flujoDesarrollador(),
 }
 
 /** Corre una opción del menú. Los errores se muestran y se vuelve al menú. */
@@ -593,6 +596,58 @@ async function flujoPanel() {
   s.stop('Panel listo.')
   mostrarPanel(info, red)
   abrirEnNavegador(info.url)
+}
+
+// ---------- modo desarrollador: el editor de flujos (panel/flujos.html) ----------
+
+const aEditorDeFlujos = (url) => String(url || '').replace('/#t=', '/flujos.html#t=')
+
+/** Deja andando el guardián y el panel web, y devuelve sus datos (o null). */
+async function panelParaFlujos() {
+  if (!(await asegurarGuardian({ soloPanel: true }))) return { error: 'El guardián no arrancó. Mirá "Estado y registro".' }
+  const info = (await webActivo()) ? leerWeb() : await encenderWeb({ red: false })
+  if (!info?.url) return { error: `El panel no arrancó. Mirá ${ARCHIVO_WEB_LOG}` }
+  return info
+}
+
+async function flujoDesarrollador() {
+  p.note(
+    [
+      'Armá automatizaciones uniendo bloques, como en n8n:',
+      'cuando pasa algo (un comando, una palabra, una hora) el bot revisa',
+      'condiciones y hace cosas: responder, preguntarle a Mica, llamar a una',
+      'página, guardar contadores o correr tu propio código.',
+      'Cada flujo se puede probar, exportar e importar.',
+    ].join('\n'),
+    'Modo desarrollador',
+  )
+  const s = p.spinner()
+  s.start('Abriendo el editor de flujos...')
+  const info = await panelParaFlujos()
+  if (info.error) return s.error(info.error)
+  s.stop('Editor listo.')
+  const url = aEditorDeFlujos(info.url)
+  const lineas = [pc.bold(url)]
+  if (info.urlsRed?.length) {
+    lineas.push('', 'Desde la PC (misma Wi-Fi), más cómodo para armar flujos grandes:')
+    for (const u of info.urlsRed) lineas.push(pc.bold(aEditorDeFlujos(u)))
+  }
+  lineas.push('', pc.yellow('El link tiene una llave privada: no lo compartas.'))
+  p.note(lineas.join('\n'), 'Editor de flujos')
+  abrirEnNavegador(url)
+}
+
+async function subDesarrollador() {
+  if (!leerClave()) return falta()
+  const info = await panelParaFlujos()
+  if (info.error) {
+    console.log(info.error)
+    return 1
+  }
+  console.log(`Editor de flujos: ${aEditorDeFlujos(info.url)}`)
+  console.log('El link tiene una llave privada: no lo compartas.')
+  abrirEnNavegador(aEditorDeFlujos(info.url))
+  return 0
 }
 
 async function flujoMica() {
@@ -835,6 +890,9 @@ async function principal() {
       return 0
     case 'actualizar':
       return subActualizar()
+    case 'desarrollador':
+    case 'dev':
+      return subDesarrollador()
     case 'ayuda':
     case '--help':
     case '-h':

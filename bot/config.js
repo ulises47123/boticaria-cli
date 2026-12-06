@@ -9,6 +9,8 @@
 // devuelve siempre una configuración completa y válida: lo que no se entiende se reemplaza por el
 // valor de fábrica. `problemas()` dice en palabras simples qué estaba mal, para mostrarlo en el panel.
 
+import { normalizarFlujos } from './flujos-tipos.js'
+
 export const VERSION = 1
 
 // ---------- catálogos ----------
@@ -177,6 +179,8 @@ export function deFabrica() {
     // cómo se presenta el bot: su nombre (también el de la IA, que contesta a /mica y a /<nombre>)
     // y lo que manda arriba de /ayuda: un saludo y una imagen o GIF de la galería
     presentacion: { nombre: 'Mica', saludo: '', medio: '' },
+    // modo desarrollador: los flujos del editor visual (ver flujos-tipos.js)
+    flujos: [],
   }
 }
 
@@ -465,6 +469,7 @@ export function normalizar(entrada) {
       saludo: texto(esObjeto(c.presentacion) ? c.presentacion.saludo : undefined, 1000).trim(),
       medio: referenciaMedio(esObjeto(c.presentacion) ? c.presentacion.medio : undefined),
     },
+    flujos: normalizarFlujos(c.flujos),
   }
   if (!Array.isArray(h.dias)) salida.general.horario.dias = fabrica.general.horario.dias
 

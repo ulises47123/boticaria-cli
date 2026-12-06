@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0E1017">
+<title>Modo desarrollador · la boticaria</title>
+<link rel="stylesheet" href="flujos.css">
+</head>
+<body>
+<p id="cargando" class="cargando">Cargando los flujos…</p>
+
+<div id="pantallaAviso" class="pantalla-aviso" hidden>
+  <div class="aviso-caja">
+    <h1>Modo desarrollador</h1>
+    <p id="textoAviso"></p>
+    <button id="reintentarAviso" class="btn btn-primario" type="button">Reintentar</button>
+  </div>
+</div>
+
+<div id="app" class="app" hidden>
+  <header id="barra" class="barra">
+    <a class="volver" href="/">← Panel</a>
+    <h1 class="titulo-barra">Modo desarrollador</h1>
+    <select id="selFlujo" class="selector-flujo" aria-label="Flujo que estás editando"></select>
+    <label class="switch-barra secundario" title="Activo: el bot usa este flujo">
+      <input id="activoBarra" type="checkbox" aria-label="Flujo activo">
+      <span class="pista"></span>
+      <span>Activo</span>
+    </label>
+    <button class="btn secundario" type="button" data-accion="nuevo" title="Nuevo flujo">Nuevo</button>
+    <button class="btn secundario" type="button" data-accion="duplicar" title="Duplicar el flujo">Duplicar</button>
+    <button class="btn btn-peligro secundario" type="button" data-accion="borrar" title="Borrar el flujo">Borrar</button>
+    <button id="btnDeshacer" class="btn btn-icono" type="button" data-accion="deshacer" title="Deshacer (Ctrl+Z)" aria-label="Deshacer">↶</button>
+    <button id="btnRehacer" class="btn btn-icono" type="button" data-accion="rehacer" title="Rehacer (Ctrl+Y)" aria-label="Rehacer">↷</button>
+    <button id="btnGuardar" class="btn btn-primario" type="button" data-accion="guardar" title="Guardar (Ctrl+S)" aria-label="Guardar">
+      Guardar<span id="puntoSucio" class="punto-sucio" hidden aria-hidden="true"></span>
+    </button>
+    <button class="btn" type="button" data-accion="probar" title="Probar el flujo">Probar</button>
+    <button class="btn secundario" type="button" data-accion="exportar" title="Exportar">Exportar</button>
+    <button class="btn secundario" type="button" data-accion="importar" title="Importar un archivo">Importar</button>
+    <button class="btn secundario" type="button" data-accion="ejemplos" title="Ejemplos listos para usar">Ejemplos</button>
+    <button class="btn secundario" type="button" data-accion="ayuda" title="Ayuda">Ayuda</button>
+    <div class="menu-mas solo-angosto">
+      <button id="btnMas" class="btn btn-icono" type="button" aria-label="Más opciones" aria-haspopup="true" title="Más">⋯</button>
+      <div id="menuMas" class="menu" role="menu" hidden>
+        <button class="menu-item" type="button" role="menuitem" data-accion="nuevo">Nuevo flujo</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="duplicar">Duplicar flujo</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="borrar">Borrar flujo</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="ajustes">Ajustes del flujo</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="exportar">Exportar</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="importar">Importar</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="ejemplos">Ejemplos</button>
+        <button class="menu-item" type="button" role="menuitem" data-accion="ayuda">Ayuda</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="principal" class="principal">
+    <aside id="paleta" class="paleta" aria-label="Nodos disponibles">
+      <div class="hoja-cab">
+        <span>Nodos</span>
+        <button id="cerrarPaleta" class="btn-icono solo-angosto" type="button" data-accion="cerrarPaleta" aria-label="Cerrar la lista de nodos">✕</button>
+      </div>
+      <div id="listaPaleta" class="lista-paleta"></div>
+    </aside>
+    <div id="velo" class="velo velo-paleta" hidden></div>
+
+    <section class="zona-lienzo">
+      <div id="bannerDisparador" class="banner banner-aviso" hidden>
+        Este flujo no tiene disparador: nunca va a arrancar. Agregá uno desde Disparadores.
+      </div>
+      <div id="bannerBorrador" class="banner" hidden>
+        <span>Tenés cambios sin guardar de la última vez.</span>
+        <button id="btnRecuperar" class="btn btn-primario" type="button">Recuperar</button>
+        <button id="btnDescartar" class="btn" type="button">Descartar</button>
+      </div>
+      <div id="lienzo" class="lienzo" role="application" aria-label="Lienzo de nodos">
+        <div id="mundo" class="mundo">
+          <svg id="conexiones" class="conexiones" aria-hidden="true"></svg>
+        </div>
+      </div>
+      <p id="vacio" class="vacio" hidden></p>
+      <div class="controles-zoom">
+        <button class="btn-icono" type="button" data-accion="zoomMas" aria-label="Acercar" title="Acercar">+</button>
+        <button class="btn-icono" type="button" data-accion="zoomMenos" aria-label="Alejar" title="Alejar">−</button>
+        <button class="btn" type="button" data-accion="encajar" title="Ver todos los nodos">Encajar</button>
+      </div>
+      <button id="btnAgregar" class="btn btn-flotante solo-angosto" type="button" data-accion="agregar">+ Nodo</button>
+    </section>
+
+    <aside id="inspector" class="inspector" aria-label="Propiedades">
+      <div class="hoja-cab">
+        <span id="tituloInspector">Ajustes del flujo</span>
+        <button id="cerrarInspector" class="btn-icono solo-angosto" type="button" data-accion="cerrarInspector" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="inspectorCuerpo" class="inspector-cuerpo"></div>
+    </aside>
+  </main>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="capas"></div>
+<input id="archivoImportar" type="file" accept=".json,application/json" hidden>
+<datalist id="datalistGrupos"></datalist>
+
+<script src="flujos.js"></script>
+</body>
+</html>

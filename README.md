@@ -61,6 +61,7 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | **Archivos** | Explorador de archivos (ranger) |
 | **Tu nombre** | Cambia el nombre o alias del saludo |
 | **Actualizar** | Baja la última versión y vuelve a abrir el menú |
+| **Modo desarrollador** | Editor visual de flujos estilo n8n (ver abajo) |
 
 ### Comandos para usar desde scripts
 
@@ -74,9 +75,35 @@ Escribí `boticaria` para abrir el menú. Tiene estas opciones:
 | `boticaria panel --red` | Abre el panel web y lo deja accesible desde la PC, en la misma Wi-Fi |
 | `boticaria registro` | Muestra el registro del bot |
 | `boticaria actualizar` | Actualiza el bot |
+| `boticaria desarrollador` | Abre el editor de flujos (modo desarrollador) |
 | `boticaria ayuda` | Muestra la ayuda de todos los comandos |
 
 ---
+
+## Modo desarrollador: flujos con nodos
+
+Para usuarios avanzados: un editor visual, al estilo de **n8n**, que se abre en el navegador
+(`boticaria` → **Modo desarrollador**). Se arman automatizaciones uniendo bloques con líneas:
+
+| Bloques | Ejemplos |
+|---|---|
+| **Disparadores** (cuándo arranca) | un comando propio (`/hola`), una palabra clave, cualquier mensaje, una foto o video que llega, cada tantos minutos, todos los días a una hora |
+| **Condiciones** (sí / no) | el texto contiene algo o coincide con una expresión, comparar números, si es un grupo, quién escribió, entre qué horas, probabilidad |
+| **Lógica** | guardar variables (solo esa vez, por chat, por persona o para todos), contadores, esperar, camino al azar, **código JavaScript** |
+| **Acciones** | responder, enviar a otro chat, reaccionar, usar cualquier comando del bot (`/s`, `/yt`...), preguntarle a Mica, **pedidos a internet** (APIs con JSON), anotar en el historial |
+
+En los textos se usan variables entre llaves: `{autor}`, `{args}`, `{texto}`, `{respuesta}`, `{resultado.campo}`...
+
+- **Probar**: corre el flujo con un mensaje de prueba y muestra paso a paso por dónde pasó y qué
+  habría contestado, sin mandar nada a WhatsApp.
+- **Exportar / Importar**: cada flujo (o todos juntos) se guarda como un archivo `.json` para
+  compartirlo o tener copias. Los flujos también viajan en la copia completa (`.boticaria` con todo) del panel.
+- **Ejemplos**: trae flujos armados para arrancar (saludo con contador, pregunta a la IA, frase del día,
+  contar palabras con código).
+- Al guardar, el bot los usa al instante, sin reiniciar. Un flujo con un comando propio le gana a un
+  comando del bot que se llame igual.
+
+Es más cómodo en la PC: elegí **También desde la PC (misma Wi-Fi)** al abrir el panel.
 
 ## Extras para la terminal
 

@@ -17,6 +17,7 @@ import { crearConsola } from './consola.mjs'
 import { COMANDOS, CATEGORIAS_GIF, FILTROS_CONTENIDO, MODULOS, NIVELES, PERMISOS_ADMIN, TIPOS_BUSQUEDA, TONOS_MICA, cambiarRuta, deFabrica, normalizar, problemas } from '../bot/config.js'
 import { createHash } from 'node:crypto'
 import * as Paquete from '../bot/paquete.js' // exportar e importar archivos .boticaria
+import { catalogo as catalogoFlujos } from '../bot/flujos-tipos.js' // modo desarrollador
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BOT = process.env.BOTICARIA_BOT || path.join(RAIZ, 'bot', 'index.js') // la variable es solo para pruebas
@@ -394,7 +395,7 @@ function guardarConfig(nueva) {
 
 /** Qué partes cambiaron, en palabras (para el historial). */
 function queCambio(antes, despues) {
-  const nombres = { general: 'ajustes generales', usuarios: 'personas', grupos: 'grupos', modulos: 'módulos', comandos: 'comandos del bot', personalizados: 'comandos propios', plantillas: 'efectos', respuestas: 'respuestas automáticas', buscador: 'buscador', registro: 'historial', mica: 'Mica' }
+  const nombres = { general: 'ajustes generales', usuarios: 'personas', grupos: 'grupos', modulos: 'módulos', comandos: 'comandos del bot', personalizados: 'comandos propios', plantillas: 'efectos', respuestas: 'respuestas automáticas', buscador: 'buscador', registro: 'historial', mica: 'Mica', flujos: 'flujos del modo desarrollador' }
   return Object.keys(nombres).filter((k) => JSON.stringify(antes[k]) !== JSON.stringify(despues[k])).map((k) => nombres[k])
 }
 
@@ -955,6 +956,36 @@ function leerCuerpo(pedido, maximo = 65536) {
   })
 }
 
+// ---------- modo desarrollador (editor de flujos, panel/flujos.html) ----------
+// Los flujos viven dentro de config.json (config.flujos) y se guardan aparte del resto para que el editor
+// no pise lo que se esté cambiando en el panel. La prueba corre acá mismo con todo simulado (no hace
+// falta que el bot esté encendido): no manda nada a WhatsApp.
+
+async function guardarFlujos({ flujos }) {
+  if (!Array.isArray(flujos)) throw new Aviso(400, 'datos', 'Faltan los flujos.')
+  const guardada = guardarConfig({ ...configuracion, flujos, revision: configuracion.revision + 1 })
+  const activos = guardada.flujos.filter((f) => f.activo).length
+  anotarActividad({ tipo: 'config', texto: `Modo desarrollador: se guardaron ${guardada.flujos.length} flujos (${activos} activos).` })
+  return { flujos: guardada.flujos }
+}
+
+async function probarFlujoPanel({ flujo, evento }) {
+  if (!flujo || typeof flujo !== 'object') throw new Aviso(400, 'datos', 'Falta el flujo a probar.')
+  const e = evento && typeof evento === 'object' ? evento : {}
+  const { probarFlujo } = await import('../bot/flujos.js')
+  return probarFlujo(
+    flujo,
+    {
+      texto: typeof e.texto === 'string' ? e.texto.slice(0, 2000) : '',
+      esGrupo: e.esGrupo === true,
+      grupo: e.esGrupo === true ? 'Grupo de prueba' : '',
+      nivel: ['dueno', 'admin', 'todos'].includes(e.nivel) ? e.nivel : 'todos',
+      medio: ['imagen', 'video', 'sticker', 'audio'].includes(e.medio) ? e.medio : '',
+    },
+    { zona: configuracion.general.zona || '' },
+  )
+}
+
 // Consola de Termux (sección «Avanzado» del panel, consola tipo chat): consola.mjs.
 // Cada comando suelto queda en el historial, para saber qué se corrió.
 const consola = crearConsola({ Aviso, inicio: RAIZ, anotar: (texto) => anotarActividad({ tipo: 'admin', comando: 'consola', nombre: 'Consola', texto }) })
@@ -990,9 +1021,14 @@ const RUTAS = {
   'POST /exportar': exportarPaquete,
   'POST /importar/revisar': revisarImportacion,
   'POST /importar': aplicarImportacion,
+  // modo desarrollador
+  'GET /flujos/tipos': async () => catalogoFlujos(),
+  'GET /flujos': async () => ({ flujos: configuracion.flujos }),
+  'PUT /flujos': guardarFlujos,
+  'POST /flujos/probar': probarFlujoPanel,
 }
 // los pedidos que pueden traer imágenes aceptan más datos
-const GRANDES = new Set(['POST /medios', 'POST /vista-previa', 'PUT /config'])
+const GRANDES = new Set(['POST /medios', 'POST /vista-previa', 'PUT /config', 'PUT /flujos', 'POST /flujos/probar'])
 
 const servidor = http.createServer(async (pedido, respuesta) => {
   const responder = (http, cuerpo) => {

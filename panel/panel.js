@@ -52,6 +52,7 @@ const ICONOS = {
   subir: '<path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/>',
   ojo: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   consola: '<rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/>',
+  nodos: '<circle cx="5" cy="6" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 6c5 0 4 6 9 6M7.5 18c5 0 4-6 9-6"/>',
 }
 
 function icono(nombre) {
@@ -923,6 +924,7 @@ const MOSAICOS = [
     ['ajustes', 'ajustes', 'Ajustes', 'Horario, galería y más'],
     ['actividad', 'actividad', 'Actividad', 'Qué pasó y quién lo usó'],
     ['avanzado', 'consola', 'Avanzado', 'Consola de Termux'],
+    ['desarrollador', 'nodos', 'Modo desarrollador', 'Flujos con nodos, estilo n8n'],
   ]],
 ]
 
@@ -958,7 +960,9 @@ function dibujarInicio(v) {
     v.appendChild(el('h2', { class: 'titulo-seccion' }, t(grupo)))
     const grilla = el('div', { class: 'cuadricula' })
     for (const [seccion, ic, titulo, sub] of mosaicos) {
-      grilla.appendChild(el('button', { type: 'button', class: 'mosaico', onclick: () => ir(seccion) },
+      // el modo desarrollador es otra página (flujos.html): el token ya quedó guardado en la pestaña
+      const abrir = seccion === 'desarrollador' ? () => { location.href = 'flujos.html' } : () => ir(seccion)
+      grilla.appendChild(el('button', { type: 'button', class: 'mosaico', onclick: abrir },
         el('span', { class: 'icono' }, icono(ic)), el('b', null, t(titulo)), el('small', null, t(sub))))
     }
     v.appendChild(grilla)
