@@ -800,7 +800,11 @@ export async function consultarSQL({ dir, base, consulta, parametros = [], soloL
     if (soloLectura && /readonly|read-only|attempt to write/i.test(String(e?.message))) {
       return vacio('En la prueba la base se abre solo para leer: esta consulta no se aplicó.')
     }
-    throw new Error(`SQLite: ${e?.message ?? e}`)
+    const mensaje = String(e?.message ?? e)
+    const pista = /no such column/i.test(mensaje) && String(consulta).includes('"')
+      ? " (los textos van entre comillas simples: 'así', no entre comillas dobles)"
+      : ''
+    throw new Error(`SQLite: ${mensaje}${pista}`)
   } finally {
     try {
       db?.close()

@@ -361,7 +361,7 @@ prueba('SQLite: crear, insertar con parámetros, consultar, solo lectura y error
   const base = 'notas'
   const creada = await consultarSQL({
     dir: dirPrueba, base,
-    consulta: 'CREATE TABLE notas (id INTEGER PRIMARY KEY, texto TEXT); INSERT INTO notas (texto) VALUES ("a")',
+    consulta: 'CREATE TABLE notas (id INTEGER PRIMARY KEY, texto TEXT); INSERT INTO notas (texto) VALUES (\'a\')',
   })
   assert.equal(creada.aviso, '')
   const insertada = await consultarSQL({ dir: dirPrueba, base, consulta: 'INSERT INTO notas (texto) VALUES (?)', parametros: ['hola'] })
@@ -377,6 +377,10 @@ prueba('SQLite: crear, insertar con parámetros, consultar, solo lectura y error
   })
   assert.equal(escritura.aviso, 'En la prueba la base se abre solo para leer: esta consulta no se aplicó.')
   await assert.rejects(consultarSQL({ dir: dirPrueba, base, consulta: 'SELECT * FROM no_existe' }), (e) => e.message.startsWith('SQLite: '))
+  await assert.rejects(
+    consultarSQL({ dir: dirPrueba, base, consulta: 'SELECT * FROM notas WHERE texto = "hola"' }),
+    (e) => e.message.includes('comillas simples'),
+  )
   return undefined
 })
 
