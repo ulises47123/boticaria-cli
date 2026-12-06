@@ -106,6 +106,18 @@ guardian_solo_panel() {
   return 1
 }
 
+# El panel web (web/servidor.mjs) anota su pid en $DATOS/web.json. Se para al actualizar (para que
+# use el código nuevo; el menú lo vuelve a abrir cuando haga falta) y al desinstalar.
+apagar_web() {
+  local pid
+  pid="$(grep -o '"pid": *[0-9]*' "$DATOS/web.json" 2>/dev/null | grep -o '[0-9]*$')"
+  [ -n "$pid" ] || return 0
+  if tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "web/servidor.mjs"; then
+    kill "$pid" 2>/dev/null && echo "Paré el panel web (se vuelve a abrir desde el menú)."
+  fi
+  return 0
+}
+
 apagar_guardian() {
   local pids
   pids="$(pids_guardian)"
@@ -317,6 +329,7 @@ paso_prueba_y_comandos() {
   # Mensaje de bienvenida al abrir Termux y fuente con íconos
   agregar_bloque_bashrc
   poner_fuente
+  apagar_web
 
   # Si el bot ya estaba encendido, se lo reinicia para que use el código nuevo
   if guardian_corriendo; then
@@ -364,6 +377,7 @@ desinstalar() {
     apagar_guardian
     sleep 1
   fi
+  apagar_web
   case "$DESTINO" in
     ""|"/"|"$HOME")
       fallo "la carpeta del código ($DESTINO) no parece la de la boticaria. No la borro."
