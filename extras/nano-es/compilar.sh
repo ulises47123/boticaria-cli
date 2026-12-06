@@ -12,7 +12,12 @@ set -euo pipefail
 
 VERSION_NANO=9.3
 SHA256_NANO=a9affc52c9596ee0682bcdd4ceb3c0b235eb221d83d733dfd9b0dff45897cb0d
-URL_NANO="https://www.nano-editor.org/dist/v9/nano-${VERSION_NANO}.tar.xz"
+# Desde algunas redes nano-editor.org no responde: se prueban también los espejos de GNU.
+URLS_NANO=(
+  "https://ftpmirror.gnu.org/nano/nano-${VERSION_NANO}.tar.xz"
+  "https://ftp.gnu.org/gnu/nano/nano-${VERSION_NANO}.tar.xz"
+  "https://www.nano-editor.org/dist/v9/nano-${VERSION_NANO}.tar.xz"
+)
 
 SALIDA="${1:?Uso: bash compilar.sh <archivo-de-salida.tar.xz>}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"
@@ -36,8 +41,19 @@ cd "$TRABAJO"
 GUARDADO="${TMPDIR:-$PREFIJO/tmp}/nano-${VERSION_NANO}.tar.xz"
 if ! echo "${SHA256_NANO}  $GUARDADO" | sha256sum -c --quiet >/dev/null 2>&1; then
   echo "Bajando nano ${VERSION_NANO}..."
-  curl -fsSL --retry 2 -o "$GUARDADO.parcial" "$URL_NANO"
-  echo "${SHA256_NANO}  $GUARDADO.parcial" | sha256sum -c --quiet
+  bajado=no
+  for url in "${URLS_NANO[@]}"; do
+    if curl -fsSL --connect-timeout 20 --retry 1 -o "$GUARDADO.parcial" "$url" &&
+       echo "${SHA256_NANO}  $GUARDADO.parcial" | sha256sum -c --quiet >/dev/null 2>&1; then
+      bajado=si
+      break
+    fi
+  done
+  if [ "$bajado" != si ]; then
+    rm -f "$GUARDADO.parcial"
+    echo "ERROR: no se pudo bajar el código de nano (sin internet o servidores caídos)." >&2
+    exit 1
+  fi
   mv "$GUARDADO.parcial" "$GUARDADO"
 fi
 tar xf "$GUARDADO"
