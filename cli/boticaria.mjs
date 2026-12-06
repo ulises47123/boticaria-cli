@@ -111,14 +111,16 @@ const leerVersion = () => {
 
 /** Limpia la pantalla solo si es una terminal de verdad. */
 function limpiarPantalla() {
-  if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[H')
+  if (process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[3J\x1b[H')
 }
 
 /** Encabezado compacto de 6 líneas, de no más de 46 columnas. */
 function dibujarEncabezado(e) {
   const version = leerVersion()
-  const ancho = 30
-  const titulo = ` la boticaria${version ? ` ${version}` : ''}`.slice(0, ancho)
+  // cli-<commit>-<fecha>: alcanza con el commit para saber qué versión es
+  const corta = version.replace(/^cli-([0-9a-f]{7})-\d{8}$/, '$1')
+  const titulo = ` la boticaria${corta ? ` · ${corta}` : ''} `.slice(0, 40)
+  const ancho = Math.max(titulo.length, 24)
   console.log(pc.green(`╭${'─'.repeat(ancho)}╮`))
   console.log(pc.green('│') + pc.bold(pc.green(titulo.padEnd(ancho))) + pc.green('│'))
   console.log(pc.green(`╰${'─'.repeat(ancho)}╯`))
@@ -673,6 +675,7 @@ async function subActualizar() {
 // ---------- arranque ----------
 
 async function principal() {
+  p.updateSettings({ messages: { cancel: 'Cancelado', error: 'Algo salió mal' } })
   const [orden, ...resto] = process.argv.slice(2)
   if (orden === undefined) {
     await menuPrincipal()
